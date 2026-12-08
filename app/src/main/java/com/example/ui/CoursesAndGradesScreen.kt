@@ -230,14 +230,25 @@ fun CoursesAndGradesScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
+                                // Over 100% needed is impossible, and 0% or less means the target is
+                                // already secured, so neither is shown as a raw percentage.
+                                // Same rules as neededForTargetDisplay in web/app.js.
+                                val needed = standing.requiredAverageOnRemaining
+                                val remainingText = "${standing.remainingWeight.roundToInt()}% remaining"
+                                val (bigText, smallText) = when {
+                                    needed == null -> "—" to remainingText
+                                    needed > 100.0 -> "Out of reach" to "Best possible now: ${standing.maxReachableGrade.roundToInt()}%"
+                                    needed <= 0.0 -> "Secured ✓" to "Target reached even with 0% on the rest"
+                                    else -> "${needed.roundToInt()}%" to remainingText
+                                }
                                 Text("NEEDED FOR ${course.targetGrade.roundToInt()}%", style = MaterialTheme.typography.labelSmall)
                                 Text(
-                                    text = standing.requiredAverageOnRemaining?.let { "${it.roundToInt()}%" } ?: "—",
+                                    text = bigText,
                                     style = MaterialTheme.typography.titleLarge,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
                                 Text(
-                                    text = "${standing.remainingWeight.roundToInt()}% remaining",
+                                    text = smallText,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }

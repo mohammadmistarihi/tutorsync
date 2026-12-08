@@ -40,6 +40,9 @@ object TutorAnalytics {
             } else {
                 null
             }
+            // Final grade if the student scores 100% on everything not yet graded.
+            // Shown when the target is out of reach. Same calculation in web/analytics.js.
+            val maxReachableGrade = (earnedWeightedPoints + remainingWeight) / (totalDefinedWeight / 100.0)
 
             // Exam readiness: examinable topics covered, weighted by student confidence
             val examinable = courseTopics.filter { it.examinable }
@@ -104,6 +107,7 @@ object TutorAnalytics {
                 remainingWeight = remainingWeight,
                 currentWeightedAverage = currentAvg,
                 requiredAverageOnRemaining = requiredAvgOnRemaining,
+                maxReachableGrade = maxReachableGrade,
                 examReadinessPercent = readinessPercent,
                 coveredExaminableCount = coveredExaminable.size,
                 totalExaminableCount = examinable.size,

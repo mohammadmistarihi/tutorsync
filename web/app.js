@@ -89,6 +89,18 @@ function unratedTopicsNote(s, forStudent = false) {
   return `<div class="muted" style="margin-top:4px;">⚠ ${esc(text)}</div>`;
 }
 
+// What to show in the "Needed for target" box: the big value and the small line under it.
+// Over 100% needed is impossible, and 0% or less means the target is already secured,
+// so neither is shown as a raw percentage. Same rules on the Android courses screen.
+function neededForTargetDisplay(s) {
+  const needed = s.requiredAverageOnRemaining;
+  const left = `${Math.round(s.remainingWeight)}% left`;
+  if (needed === null) return { big: "—", small: left };
+  if (needed > 100) return { big: "Out of reach", small: `Best possible now: ${Math.round(s.maxReachableGrade)}%` };
+  if (needed <= 0) return { big: "Secured ✓", small: "Target reached even with 0% on the rest" };
+  return { big: `${Math.round(needed)}%`, small: left };
+}
+
 function toast(message) {
   const root = document.getElementById("toast-root");
   if (!root) return;
@@ -1131,8 +1143,8 @@ function renderTeacherCoursesAndBulkGrades(assignment, standings) {
             </div>
             <div class="stat-box">
               <div class="stat-label">Needed for ${Math.round(s.course.targetGrade)}%</div>
-              <div class="stat-val" style="color:var(--secondary);">${s.requiredAverageOnRemaining !== null ? `${Math.round(s.requiredAverageOnRemaining)}%` : "—"}</div>
-              <div class="muted">${Math.round(s.remainingWeight)}% left</div>
+              <div class="stat-val" style="color:var(--secondary);">${esc(neededForTargetDisplay(s).big)}</div>
+              <div class="muted">${esc(neededForTargetDisplay(s).small)}</div>
             </div>
           </div>
           ${

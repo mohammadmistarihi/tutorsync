@@ -48,6 +48,9 @@ export function computeCourseStandings(courses, topics, assessments, materials, 
     const targetPointsNeeded = target * (totalDefinedWeight / 100);
     const requiredAverageOnRemaining =
       remainingWeight > 0 ? (targetPointsNeeded - earnedWeightedPoints) / (remainingWeight / 100) : null;
+    // Final grade if the student scores 100% on everything not yet graded.
+    // Shown when the target is out of reach. Same calculation in TutorAnalytics.kt.
+    const maxReachableGrade = (earnedWeightedPoints + remainingWeight) / (totalDefinedWeight / 100);
 
     const examinable = cTopics.filter((t) => t.examinable !== false);
     const coveredExaminable = examinable.filter((t) => !!t.covered);
@@ -111,6 +114,7 @@ export function computeCourseStandings(courses, topics, assessments, materials, 
       remainingWeight,
       currentWeightedAverage,
       requiredAverageOnRemaining,
+      maxReachableGrade,
       examReadinessPercent,
       coveredExaminableCount: coveredExaminable.length,
       totalExaminableCount: examinable.length,

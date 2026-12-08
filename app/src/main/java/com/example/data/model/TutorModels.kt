@@ -456,6 +456,7 @@ data class CourseStanding(
     val remainingWeight: Double,
     val currentWeightedAverage: Double?,
     val requiredAverageOnRemaining: Double?,
+    val maxReachableGrade: Double,
     val examReadinessPercent: Int,
     val coveredExaminableCount: Int,
     val totalExaminableCount: Int,
