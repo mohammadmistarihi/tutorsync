@@ -1,0 +1,443 @@
+{
+  "entities": {
+    "TutoringAssignment": {
+      "title": "TutoringAssignment",
+      "description": "Core tutoring relationship linking teacher, student, and optional supervisor",
+      "type": "object",
+      "properties": {
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array", "description": "Bounded list (max 3) of UIDs with access" },
+        "title": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "studentName": { "type": "string" },
+        "supervisorName": { "type": "string" },
+        "mode": { "type": "string", "enum": ["teacher_student", "solo", "parent"] },
+        "status": { "type": "string", "enum": ["active", "paused", "archived"] },
+        "startDate": { "type": "string" },
+        "studentInviteCode": { "type": "string" },
+        "supervisorInviteCode": { "type": "string" },
+        "lateThresholdCount": { "type": "integer" },
+        "lateThresholdWeeks": { "type": "integer" },
+        "noShowThresholdCount": { "type": "integer" },
+        "noShowThresholdWeeks": { "type": "integer" },
+        "agingWeeks": { "type": "integer" },
+        "reportStatus": { "type": "string", "enum": ["not_started", "draft", "ready", "submitted"] },
+        "descriptiveReportText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["teacherUid", "studentUid", "supervisorUid", "memberUids", "title", "mode", "status", "startDate", "createdAt", "updatedAt"]
+    },
+    "AssignmentInvite": {
+      "title": "AssignmentInvite",
+      "description": "Invite token mapping an 8-char code to an assignment and role",
+      "type": "object",
+      "properties": {
+        "assignmentId": { "type": "string" },
+        "role": { "type": "string", "enum": ["student", "supervisor"] },
+        "assignmentTitle": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assignmentId", "role", "assignmentTitle", "teacherName", "createdByUid", "createdAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Course belonging to a tutoring assignment",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "code": { "type": "string" },
+        "instructor": { "type": "string" },
+        "semester": { "type": "string" },
+        "schedule": { "type": "string" },
+        "targetGrade": { "type": "number" },
+        "driveRootUrl": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "code", "semester", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Topic": {
+      "title": "Topic",
+      "description": "Chapter or unit within a course for coverage and comprehension tracking",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "title": { "type": "string" },
+        "chapterOrder": { "type": "integer" },
+        "examinable": { "type": "boolean" },
+        "covered": { "type": "boolean" },
+        "latestUnderstanding": { "type": "string", "enum": ["unrated", "understood", "partial", "unclear"] },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "title", "chapterOrder", "examinable", "covered", "latestUnderstanding", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Assessment": {
+      "title": "Assessment",
+      "description": "Exam, quiz, or graded work linked to course and topics",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["quiz", "midterm", "final", "assignment", "project"] },
+        "date": { "type": "string" },
+        "weight": { "type": "number" },
+        "coveredTopicIds": { "type": "array" },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "submittedWorkUrl": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "title", "type", "date", "weight", "coveredTopicIds", "maxScore", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "WeeklyPlan": {
+      "title": "WeeklyPlan",
+      "description": "Saturday-published weekly tutoring plan with version history",
+      "type": "object",
+      "properties": {
+        "weekStart": { "type": "string" },
+        "title": { "type": "string" },
+        "publishState": { "type": "string", "enum": ["draft", "published"] },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "version": { "type": "integer" },
+        "versionHistory": { "type": "array" },
+        "changeSummary": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["weekStart", "title", "publishState", "version", "versionHistory", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "PlannedSession": {
+      "title": "PlannedSession",
+      "description": "Individual session slot inside a weekly plan",
+      "type": "object",
+      "properties": {
+        "planId": { "type": "string" },
+        "date": { "type": "string" },
+        "startTime": { "type": "string" },
+        "durationMinutes": { "type": "integer" },
+        "courseIds": { "type": "array" },
+        "topicIds": { "type": "array" },
+        "sessionType": { "type": "string", "enum": ["regular", "special_project", "exam_revision"] },
+        "status": { "type": "string", "enum": ["planned", "in_progress", "waiting_details", "completed", "cancelled"] },
+        "alarmEnabled": { "type": "boolean" },
+        "alarmLeadMinutes": { "type": "integer" },
+        "notes": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planId", "date", "startTime", "durationMinutes", "courseIds", "topicIds", "sessionType", "status", "alarmEnabled", "alarmLeadMinutes", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "SessionRecord": {
+      "title": "SessionRecord",
+      "description": "Actual executed session log with device-recorded start/end times and coverage",
+      "type": "object",
+      "properties": {
+        "plannedSessionId": { "type": "string" },
+        "date": { "type": "string" },
+        "actualStartTimeMs": { "type": "integer" },
+        "actualEndTimeMs": { "type": "integer" },
+        "punctualityFlag": { "type": "string", "enum": ["on_time", "late", "teacher_delay"] },
+        "lateMinutes": { "type": "integer" },
+        "courseIds": { "type": "array" },
+        "topicIds": { "type": "array" },
+        "methodUsed": { "type": "string", "enum": ["quiz", "practice_problems", "review_of_material", "new_material", "exam_preparation", "project_work"] },
+        "detailState": { "type": "string", "enum": ["in_progress", "waiting_details", "completed"] },
+        "studentFeedbackSubmitted": { "type": "boolean" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "actualStartTimeMs", "actualEndTimeMs", "punctualityFlag", "lateMinutes", "courseIds", "topicIds", "methodUsed", "detailState", "studentFeedbackSubmitted", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ComprehensionEntry": {
+      "title": "ComprehensionEntry",
+      "description": "Student self-rated comprehension signal for a topic in a session",
+      "type": "object",
+      "properties": {
+        "sessionRecordId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "topicId": { "type": "string" },
+        "topicTitle": { "type": "string" },
+        "understanding": { "type": "string", "enum": ["understood", "partial", "unclear"] },
+        "flaggedIssue": { "type": "string", "enum": ["none", "needs_examples", "needs_review", "prereq_gap", "pacing_fast"] },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionRecordId", "courseId", "topicId", "topicTitle", "understanding", "flaggedIssue", "teacherUid", "studentUid", "memberUids", "createdAt"]
+    },
+    "SessionNote": {
+      "title": "SessionNote",
+      "description": "Exception-only behavior note visible to teacher and student, never supervisor",
+      "type": "object",
+      "properties": {
+        "sessionRecordId": { "type": "string" },
+        "noteType": { "type": "string", "enum": ["positive", "concern"] },
+        "category": { "type": "string" },
+        "comment": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionRecordId", "noteType", "category", "teacherUid", "studentUid", "createdAt"]
+    },
+    "Incident": {
+      "title": "Incident",
+      "description": "Attendance/lateness incident with student-authored reason and voiding",
+      "type": "object",
+      "properties": {
+        "sessionRecordId": { "type": "string" },
+        "category": { "type": "string", "enum": ["late_15_plus", "unexplained_absence", "no_show_30_plus", "declined_under_24h"] },
+        "studentReason": { "type": "string", "enum": ["pending", "traffic", "class_ran_over", "family_obligation", "illness", "forgot", "other"] },
+        "voided": { "type": "boolean" },
+        "occurredAtMs": { "type": "integer" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionRecordId", "category", "studentReason", "voided", "occurredAtMs", "teacherUid", "studentUid", "createdAt", "updatedAt"]
+    },
+    "CheckIn": {
+      "title": "CheckIn",
+      "description": "Teacher-logged conversation check-in addressing an incident pattern",
+      "type": "object",
+      "properties": {
+        "note": { "type": "string" },
+        "relatedIncidentIds": { "type": "array" },
+        "occurredAtMs": { "type": "integer" },
+        "teacherUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["note", "relatedIncidentIds", "occurredAtMs", "teacherUid", "createdAt"]
+    },
+    "Escalation": {
+      "title": "Escalation",
+      "description": "Deliberate escalation from teacher to supervisor with assembled evidence",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "evidenceItems": { "type": "array" },
+        "checkInSummary": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "acknowledged", "resolved"] },
+        "supervisorResponse": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "summary", "evidenceItems", "status", "teacherUid", "supervisorUid", "createdAt", "updatedAt"]
+    },
+    "RescheduleRequest": {
+      "title": "RescheduleRequest",
+      "description": "Schedule change state machine between teacher and student",
+      "type": "object",
+      "properties": {
+        "plannedSessionId": { "type": "string" },
+        "requesterRole": { "type": "string", "enum": ["teacher", "student"] },
+        "requesterUid": { "type": "string" },
+        "originalSlot": { "type": "string" },
+        "proposedDate": { "type": "string" },
+        "proposedTime": { "type": "string" },
+        "reason": { "type": "string" },
+        "state": { "type": "string", "enum": ["requested", "approved", "declined", "counter_proposed"] },
+        "counterDate": { "type": "string" },
+        "counterTime": { "type": "string" },
+        "responseNote": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plannedSessionId", "requesterRole", "requesterUid", "originalSlot", "proposedDate", "proposedTime", "reason", "state", "teacherUid", "studentUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Material": {
+      "title": "Material",
+      "description": "Drive-backed material reference mapped to course file folders",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "driveUrl": { "type": "string" },
+        "folderType": { "type": "string", "enum": ["syllabus", "teaching_material", "assessments_given", "assessments_submitted"] },
+        "courseId": { "type": "string" },
+        "topicId": { "type": "string" },
+        "planId": { "type": "string" },
+        "plannedSessionId": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "driveUrl", "folderType", "courseId", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "TeachingFeedback": {
+      "title": "TeachingFeedback",
+      "description": "Confidential student evaluation of teaching, visible to supervisor and own student only",
+      "type": "object",
+      "properties": {
+        "sessionRecordId": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "paceRating": { "type": "integer" },
+        "clarityRating": { "type": "integer" },
+        "methodRating": { "type": "integer" },
+        "deliveryRating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionRecordId", "monthKey", "paceRating", "clarityRating", "methodRating", "deliveryRating", "teacherUid", "studentUid", "supervisorUid", "createdAt"]
+    },
+    "TeachingFeedbackMonthly": {
+      "title": "TeachingFeedbackMonthly",
+      "description": "Aggregated monthly teaching evaluation without per-session attribution",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string" },
+        "responseCount": { "type": "integer" },
+        "paceSum": { "type": "integer" },
+        "claritySum": { "type": "integer" },
+        "methodSum": { "type": "integer" },
+        "deliverySum": { "type": "integer" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["monthKey", "responseCount", "paceSum", "claritySum", "methodSum", "deliverySum", "teacherUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "StudyLog": {
+      "title": "StudyLog",
+      "description": "Daily solo study log for streaks and coverage",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "minutes": { "type": "integer" },
+        "userId": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "supervisorUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "courseId", "courseTitle", "minutes", "userId", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/tutoring_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/TutoringAssignment" },
+      "description": "Root tutoring assignments"
+    },
+    "/assignment_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/AssignmentInvite" },
+      "description": "Join codes for students and supervisors"
+    },
+    "/tutoring_assignments/{assignmentId}/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/Course" },
+      "description": "Courses within an assignment"
+    },
+    "/tutoring_assignments/{assignmentId}/topics/{topicId}": {
+      "schema": { "$ref": "#/entities/Topic" },
+      "description": "Topics/chapters within an assignment"
+    },
+    "/tutoring_assignments/{assignmentId}/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/Assessment" },
+      "description": "Course assessments and scores"
+    },
+    "/tutoring_assignments/{assignmentId}/weekly_plans/{planId}": {
+      "schema": { "$ref": "#/entities/WeeklyPlan" },
+      "description": "Weekly plans with publish state and version history"
+    },
+    "/tutoring_assignments/{assignmentId}/planned_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PlannedSession" },
+      "description": "Planned tutoring sessions"
+    },
+    "/tutoring_assignments/{assignmentId}/session_records/{recordId}": {
+      "schema": { "$ref": "#/entities/SessionRecord" },
+      "description": "Executed session logs"
+    },
+    "/tutoring_assignments/{assignmentId}/comprehension_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/ComprehensionEntry" },
+      "description": "Student comprehension signals per topic"
+    },
+    "/tutoring_assignments/{assignmentId}/session_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/SessionNote" },
+      "description": "Behavior notes visible to teacher and student only"
+    },
+    "/tutoring_assignments/{assignmentId}/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/Incident" },
+      "description": "Attendance and lateness incidents"
+    },
+    "/tutoring_assignments/{assignmentId}/check_ins/{checkInId}": {
+      "schema": { "$ref": "#/entities/CheckIn" },
+      "description": "Teacher conversation check-ins"
+    },
+    "/tutoring_assignments/{assignmentId}/escalations/{escalationId}": {
+      "schema": { "$ref": "#/entities/Escalation" },
+      "description": "Escalations from teacher to supervisor"
+    },
+    "/tutoring_assignments/{assignmentId}/reschedule_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/RescheduleRequest" },
+      "description": "Reschedule request state machine"
+    },
+    "/tutoring_assignments/{assignmentId}/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/Material" },
+      "description": "Drive-backed course file materials"
+    },
+    "/tutoring_assignments/{assignmentId}/teaching_feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/TeachingFeedback" },
+      "description": "Confidential teaching evaluations"
+    },
+    "/tutoring_assignments/{assignmentId}/teaching_feedback_monthly/{monthKey}": {
+      "schema": { "$ref": "#/entities/TeachingFeedbackMonthly" },
+      "description": "Aggregated monthly teaching evaluation summary"
+    },
+    "/tutoring_assignments/{assignmentId}/study_logs/{logId}": {
+      "schema": { "$ref": "#/entities/StudyLog" },
+      "description": "Solo mode daily study check-ins"
+    }
+  }
+}

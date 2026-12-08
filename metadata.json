@@ -1,0 +1,6 @@
+{
+  "name": "TutorSync",
+  "description": "Private tutoring management Android app and synchronized web application for teachers, students, and supervisors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

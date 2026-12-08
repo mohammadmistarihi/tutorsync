@@ -1,0 +1,1958 @@
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import {
+  addDoc,
+  arrayUnion,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { auth, db, googleProvider } from "./firebase-config.js";
+import {
+  COVERAGE_METHODS,
+  MATERIAL_FOLDERS,
+  NOTE_CATEGORIES,
+  buildDescriptiveReportDraft,
+  computeCourseStandings,
+  computeHonestCorrelation,
+  countActiveAgedIncidents,
+  countRecentLates
+} from "./analytics.js";
+import { bindSessionLogEvents, renderSessionLogComponent } from "./session-log.js";
+
+const state = {
+  user: null,
+  authReady: false,
+  assignments: [],
+  selectedAssignmentId: null,
+  roleOverride: null,
+  activeTab: "overview",
+  hasPendingWrites: false,
+  sessionLogUi: {
+    filterCourse: "",
+    filterAttendance: "",
+    search: "",
+    selectedCourseIds: []
+  },
+  data: {
+    courses: [],
+    topics: [],
+    assessments: [],
+    weeklyPlans: [],
+    plannedSessions: [],
+    sessionRecords: [],
+    comprehensionEntries: [],
+    sessionNotes: [],
+    incidents: [],
+    checkIns: [],
+    escalations: [],
+    rescheduleRequests: [],
+    materials: [],
+    teachingFeedback: [],
+    teachingFeedbackMonthly: [],
+    studyLogs: []
+  },
+  lastSyncedKey: ""
+};
+
+let unsubAssignments = null;
+let unsubSubcollections = [];
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function toast(message) {
+  const root = document.getElementById("toast-root");
+  if (!root) return;
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = message;
+  root.appendChild(el);
+  setTimeout(() => el.remove(), 3500);
+}
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function formatTs(ts) {
+  if (!ts) return "Pending sync";
+  const d = typeof ts.toDate === "function" ? ts.toDate() : new Date(ts);
+  return d.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function formatTimeMs(ms) {
+  if (!ms || ms <= 0) return "—";
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatDateTimeMs(ms) {
+  if (!ms || ms <= 0) return "—";
+  return new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function generateInviteCode(prefix) {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let out = prefix;
+  for (let i = 0; i < 5; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
+function currentAssignment() {
+  if (!state.assignments.length) return null;
+  return state.assignments.find((a) => a.id === state.selectedAssignmentId) || state.assignments[0];
+}
+
+function availableRoles(assignment) {
+  if (!assignment || !state.user) return [];
+  const uid = state.user.uid;
+  const roles = [];
+  if (assignment.teacherUid === uid) roles.push("teacher");
+  if (assignment.studentUid === uid) roles.push("student");
+  if (assignment.supervisorUid === uid && assignment.mode !== "parent") roles.push("supervisor");
+  return roles.length ? roles : ["student"];
+}
+
+function effectiveRole(assignment) {
+  const roles = availableRoles(assignment);
+  if (state.roleOverride && roles.includes(state.roleOverride)) return state.roleOverride;
+  return roles[0] || "student";
+}
+
+function clearSubcollectionListeners() {
+  for (const unsub of unsubSubcollections) {
+    try { unsub(); } catch (_) {}
+  }
+  unsubSubcollections = [];
+}
+
+function resetDataState() {
+  for (const key of Object.keys(state.data)) state.data[key] = [];
+}
+
+async function syncMemberUidsAcrossAssignment(assignment) {
+  if (!assignment || !state.user || assignment.teacherUid !== state.user.uid) return;
+  const allMembers = [assignment.teacherUid, assignment.studentUid, assignment.supervisorUid].filter(Boolean);
+  const tsMembers = [assignment.teacherUid, assignment.studentUid].filter(Boolean);
+  const tSupMembers = [assignment.teacherUid, assignment.supervisorUid].filter(Boolean);
+  const sSupMembers = [assignment.studentUid, assignment.supervisorUid].filter(Boolean);
+
+  const sharedCols = [
+    "courses", "topics", "assessments", "weekly_plans", "planned_sessions",
+    "session_records", "comprehension_entries", "reschedule_requests",
+    "materials", "teaching_feedback_monthly", "study_logs"
+  ];
+
+  const batch = writeBatch(db);
+  let ops = 0;
+
+  for (const colName of sharedCols) {
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, "tutoring_assignments", assignment.id, colName),
+          where("memberUids", "array-contains", state.user.uid)
+        )
+      );
+      snap.forEach((d) => {
+        const cur = d.data().memberUids || [];
+        if (cur.length !== allMembers.length || !allMembers.every((u) => cur.includes(u))) {
+          batch.update(d.ref, {
+            studentUid: assignment.studentUid || "",
+            supervisorUid: assignment.supervisorUid || "",
+            memberUids: allMembers
+          });
+          ops++;
+        }
+      });
+    } catch (_) {}
+  }
+
+  for (const colName of ["session_notes", "incidents"]) {
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, "tutoring_assignments", assignment.id, colName),
+          where("memberUids", "array-contains", state.user.uid)
+        )
+      );
+      snap.forEach((d) => {
+        const cur = d.data().memberUids || [];
+        if (cur.length !== tsMembers.length || !tsMembers.every((u) => cur.includes(u))) {
+          batch.update(d.ref, {
+            studentUid: assignment.studentUid || "",
+            memberUids: tsMembers
+          });
+          ops++;
+        }
+      });
+    } catch (_) {}
+  }
+
+  for (const colName of ["check_ins", "escalations"]) {
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, "tutoring_assignments", assignment.id, colName),
+          where("memberUids", "array-contains", state.user.uid)
+        )
+      );
+      snap.forEach((d) => {
+        const cur = d.data().memberUids || [];
+        if (cur.length !== tSupMembers.length || !tSupMembers.every((u) => cur.includes(u))) {
+          batch.update(d.ref, {
+            supervisorUid: assignment.supervisorUid || "",
+            memberUids: tSupMembers
+          });
+          ops++;
+        }
+      });
+    } catch (_) {}
+  }
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, "tutoring_assignments", assignment.id, "teaching_feedback"),
+        where("teacherUid", "==", state.user.uid)
+      )
+    );
+    snap.forEach((d) => {
+      const cur = d.data().memberUids || [];
+      if (cur.length !== sSupMembers.length || !sSupMembers.every((u) => cur.includes(u))) {
+        batch.update(d.ref, {
+          supervisorUid: assignment.supervisorUid || "",
+          memberUids: sSupMembers
+        });
+        ops++;
+      }
+    });
+  } catch (_) {}
+
+  if (ops > 0) {
+    try {
+      await batch.commit();
+    } catch (e) {
+      console.warn("Member sync batch partial/skipped:", e?.message);
+    }
+  }
+}
+
+function subscribeAssignmentStreams(assignment) {
+  clearSubcollectionListeners();
+  resetDataState();
+  if (!assignment || !state.user) return;
+  const uid = state.user.uid;
+
+  if (assignment.teacherUid === uid) {
+    const key = `${assignment.id}:${[...(assignment.memberUids || [])].sort().join(",")}`;
+    if (key !== state.lastSyncedKey && (assignment.memberUids || []).length > 1) {
+      state.lastSyncedKey = key;
+      syncMemberUidsAcrossAssignment(assignment);
+    }
+  }
+
+  const attach = (colName, dataKey) => {
+    const q = query(
+      collection(db, "tutoring_assignments", assignment.id, colName),
+      where("memberUids", "array-contains", uid)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        state.data[dataKey] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        render();
+      },
+      (err) => {
+        console.warn(`Stream ${colName}:`, err?.message);
+      }
+    );
+    unsubSubcollections.push(unsub);
+  };
+
+  attach("courses", "courses");
+  attach("topics", "topics");
+  attach("assessments", "assessments");
+  attach("weekly_plans", "weeklyPlans");
+  attach("planned_sessions", "plannedSessions");
+  attach("session_records", "sessionRecords");
+  attach("comprehension_entries", "comprehensionEntries");
+  attach("reschedule_requests", "rescheduleRequests");
+  attach("materials", "materials");
+  attach("teaching_feedback_monthly", "teachingFeedbackMonthly");
+  attach("study_logs", "studyLogs");
+
+  // Strict visibility matrix subscriptions
+  if (assignment.teacherUid === uid || assignment.studentUid === uid) {
+    attach("session_notes", "sessionNotes");
+    attach("incidents", "incidents");
+  }
+  if (assignment.teacherUid === uid || assignment.supervisorUid === uid) {
+    attach("check_ins", "checkIns");
+    attach("escalations", "escalations");
+  }
+  if (assignment.studentUid === uid || assignment.supervisorUid === uid) {
+    attach("teaching_feedback", "teachingFeedback");
+  }
+}
+
+function startAssignmentsListener(user) {
+  if (unsubAssignments) unsubAssignments();
+  clearSubcollectionListeners();
+
+  const q = query(
+    collection(db, "tutoring_assignments"),
+    where("memberUids", "array-contains", user.uid)
+  );
+  let activeSubId = "";
+  unsubAssignments = onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      state.hasPendingWrites = snap.metadata.hasPendingWrites;
+      state.assignments = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0));
+
+      const active = currentAssignment();
+      if (active && active.id !== activeSubId) {
+        activeSubId = active.id;
+        state.selectedAssignmentId = active.id;
+        subscribeAssignmentStreams(active);
+      } else if (!active) {
+        activeSubId = "";
+        clearSubcollectionListeners();
+        resetDataState();
+      }
+      render();
+    },
+    (err) => {
+      toast(err.message || "Error loading assignments");
+    }
+  );
+}
+
+onAuthStateChanged(auth, (user) => {
+  state.user = user;
+  state.authReady = true;
+  if (user) {
+    startAssignmentsListener(user);
+  } else {
+    if (unsubAssignments) unsubAssignments();
+    unsubAssignments = null;
+    clearSubcollectionListeners();
+    state.assignments = [];
+    resetDataState();
+    render();
+  }
+});
+
+// --- ACTIONS ---
+
+async function handleSignIn() {
+  try {
+    await signInWithPopup(auth, googleProvider);
+  } catch (e) {
+    toast(e.message || "Sign-in cancelled or failed");
+  }
+}
+
+async function handleSignOut() {
+  try {
+    await signOut(auth);
+  } catch (e) {
+    toast(e.message || "Sign-out failed");
+  }
+}
+
+async function createAssignment(title, mode, studentName, linkSelfAsStudent) {
+  const uid = state.user.uid;
+  const studentUid = mode === "solo" || linkSelfAsStudent ? uid : "";
+  const studentCode = generateInviteCode("STU");
+  const supervisorCode = generateInviteCode("SUP");
+  const members = [...new Set([uid, studentUid].filter(Boolean))];
+  const teacherName = (state.user.displayName || "Tutor").slice(0, 80);
+
+  const ref = await addDoc(collection(db, "tutoring_assignments"), {
+    teacherUid: uid,
+    studentUid,
+    supervisorUid: "",
+    memberUids: members,
+    title: title.trim().slice(0, 120),
+    teacherName,
+    studentName: (studentName || "").trim().slice(0, 80),
+    supervisorName: "",
+    mode,
+    status: "active",
+    startDate: todayIso(),
+    studentInviteCode: studentCode,
+    supervisorInviteCode: supervisorCode,
+    lateThresholdCount: 3,
+    lateThresholdWeeks: 2,
+    noShowThresholdCount: 2,
+    noShowThresholdWeeks: 4,
+    agingWeeks: 7,
+    reportStatus: "not_started",
+    descriptiveReportText: "",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  if (mode !== "solo") {
+    await setDoc(doc(db, "assignment_invites", studentCode), {
+      assignmentId: ref.id,
+      role: "student",
+      assignmentTitle: title.trim().slice(0, 120),
+      teacherName: teacherName || "Tutor",
+      createdByUid: uid,
+      createdAt: serverTimestamp()
+    });
+    if (mode === "teacher_student") {
+      await setDoc(doc(db, "assignment_invites", supervisorCode), {
+        assignmentId: ref.id,
+        role: "supervisor",
+        assignmentTitle: title.trim().slice(0, 120),
+        teacherName: teacherName || "Tutor",
+        createdByUid: uid,
+        createdAt: serverTimestamp()
+      });
+    }
+  }
+  state.selectedAssignmentId = ref.id;
+  toast("Workspace created & synced with Android");
+}
+
+async function redeemInviteCode(codeRaw) {
+  const code = codeRaw.trim().toUpperCase();
+  if (!/^[A-Z0-9_-]+$/.test(code)) throw new Error("Invalid invite code format");
+  const invSnap = await getDoc(doc(db, "assignment_invites", code));
+  if (!invSnap.exists()) throw new Error("Invite code not found");
+  const inv = invSnap.data();
+  const uid = state.user.uid;
+  const displayName = (state.user.displayName || "Participant").slice(0, 80);
+
+  const updates =
+    inv.role === "supervisor"
+      ? {
+          supervisorUid: uid,
+          supervisorName: displayName,
+          memberUids: arrayUnion(uid),
+          updatedAt: serverTimestamp()
+        }
+      : {
+          studentUid: uid,
+          studentName: displayName,
+          memberUids: arrayUnion(uid),
+          updatedAt: serverTimestamp()
+        };
+  await updateDoc(doc(db, "tutoring_assignments", inv.assignmentId), updates);
+  state.selectedAssignmentId = inv.assignmentId;
+  toast("Joined workspace! Syncing...");
+}
+
+function baseMembersPayload(a) {
+  return {
+    teacherUid: a.teacherUid,
+    studentUid: a.studentUid || "",
+    supervisorUid: a.supervisorUid || "",
+    memberUids: a.memberUids || [a.teacherUid]
+  };
+}
+
+// --- RENDERERS ---
+
+function render() {
+  const root = document.getElementById("app");
+  if (!root) return;
+
+  if (!state.authReady) {
+    root.innerHTML = `<div class="boot-screen"><div class="spinner"></div><p>Loading TutorSync...</p></div>`;
+    return;
+  }
+
+  if (!state.user) {
+    root.innerHTML = `
+      <main class="auth-shell">
+        <section class="auth-card">
+          <div class="brand-eyebrow">TutorSync · Web Portal</div>
+          <h1>Evidence-Driven Tutoring, Synced Everywhere</h1>
+          <p class="subtitle">Sign in with Google to access the Teacher command desk, Supervisor oversight dashboard, or read-only Student view—live-synced with the Android app.</p>
+          <div class="feature-pills">
+            <span class="pill primary">Bulk Table Grading</span>
+            <span class="pill tertiary">4-Folder Course File</span>
+            <span class="pill secondary">Supervisor Escalations</span>
+          </div>
+          <button id="btn-google-signin" class="btn btn-primary btn-block">Sign in with Google</button>
+        </section>
+      </main>
+    `;
+    document.getElementById("btn-google-signin")?.addEventListener("click", handleSignIn);
+    return;
+  }
+
+  const assignment = currentAssignment();
+  if (!assignment) {
+    root.innerHTML = renderOnboarding();
+    bindOnboardingEvents();
+    return;
+  }
+
+  const role = effectiveRole(assignment);
+  const roles = availableRoles(assignment);
+  const tabs = getTabsForRole(role, assignment);
+  if (!tabs.some((t) => t.key === state.activeTab)) {
+    state.activeTab = tabs[0].key;
+  }
+
+  const standings = computeCourseStandings(
+    state.data.courses,
+    state.data.topics,
+    state.data.assessments,
+    state.data.materials,
+    state.data.comprehensionEntries
+  );
+  const correlation = computeHonestCorrelation(
+    state.data.assessments,
+    state.data.sessionRecords,
+    state.data.incidents
+  );
+
+  root.innerHTML = `
+    <div class="app-layout">
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <div>
+            <div class="brand-eyebrow">TutorSync</div>
+            <h2>Web Portal</h2>
+          </div>
+          <span class="sync-badge ${state.hasPendingWrites ? "pending" : ""}">
+            ${state.hasPendingWrites ? "Queued" : "Live Sync"}
+          </span>
+        </div>
+
+        <label class="field">
+          Workspace
+          <select id="workspace-select">
+            ${state.assignments
+              .map(
+                (a) =>
+                  `<option value="${esc(a.id)}" ${a.id === assignment.id ? "selected" : ""}>${esc(a.title)} (${esc(a.mode)})</option>`
+              )
+              .join("")}
+          </select>
+        </label>
+
+        ${
+          roles.length > 1
+            ? `<label class="field">
+                Active Role View
+                <select id="role-select">
+                  ${roles
+                    .map(
+                      (r) =>
+                        `<option value="${esc(r)}" ${r === role ? "selected" : ""}>${esc(r.toUpperCase())}</option>`
+                    )
+                    .join("")}
+                </select>
+              </label>`
+            : `<div class="pill primary">Role: ${esc(role.toUpperCase())}</div>`
+        }
+
+        <nav class="nav-list">
+          ${tabs
+            .map(
+              (t) =>
+                `<button class="nav-item ${state.activeTab === t.key ? "active" : ""}" data-tab="${esc(t.key)}">${esc(t.label)}</button>`
+            )
+            .join("")}
+        </nav>
+
+        <div class="sidebar-footer">
+          <div class="muted">${esc(state.user.displayName || state.user.email || "Signed in")}</div>
+          <button id="btn-new-workspace" class="btn btn-outline btn-sm">+ New / Join Workspace</button>
+          <button id="btn-sign-out" class="btn btn-outline btn-sm">Sign out</button>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <div>
+            <h1>${esc(assignment.title)}</h1>
+            <div class="muted">Mode: ${esc(assignment.mode.replace("_", " "))} · Teacher: ${esc(assignment.teacherName || "—")} · Student: ${esc(assignment.studentName || "Pending join")}</div>
+          </div>
+          <div class="topbar-meta">
+            ${assignment.studentInviteCode && assignment.mode !== "solo" ? `<span class="pill">Student Code: <strong class="mono">${esc(assignment.studentInviteCode)}</strong></span>` : ""}
+            ${assignment.supervisorInviteCode && assignment.mode === "teacher_student" ? `<span class="pill">Supervisor Code: <strong class="mono">${esc(assignment.supervisorInviteCode)}</strong></span>` : ""}
+          </div>
+        </header>
+
+        <div id="tab-content">
+          ${renderActiveTab(role, assignment, standings, correlation)}
+        </div>
+      </main>
+    </div>
+  `;
+
+  bindLayoutEvents(assignment, role, standings);
+}
+
+function getTabsForRole(role, assignment) {
+  if (role === "supervisor") {
+    return [
+      { key: "sup_escalations", label: "Escalation Inbox" },
+      { key: "sup_academics", label: "Academic Progress" },
+      { key: "sup_deliverables", label: "Semester Deliverables" },
+      { key: "sup_feedback", label: "Teaching Feedback" }
+    ];
+  }
+  if (role === "student" && assignment.mode !== "solo") {
+    return [
+      { key: "stu_plan", label: "Weekly Plan" },
+      { key: "stu_courses", label: "Materials & Grades" }
+    ];
+  }
+  const tabs = [
+    { key: "overview", label: "Today & Sessions" },
+    { key: "session_log", label: "Session Log" },
+    { key: "plan", label: "Weekly Plan" },
+    { key: "courses", label: "Courses & Bulk Grades" },
+    { key: "materials", label: "4-Folder Drive Files" }
+  ];
+  if (assignment.mode !== "solo") {
+    tabs.push({ key: "oversight", label: "Behavior & Escalations" });
+  }
+  tabs.push({ key: "deliverables", label: "Reports & Settings" });
+  return tabs;
+}
+
+function renderOnboarding() {
+  return `
+    <main class="auth-shell">
+      <section class="auth-card" style="max-width: 580px;">
+        <div class="row-between">
+          <div>
+            <div class="brand-eyebrow">TutorSync Setup</div>
+            <h2>Create or Join Workspace</h2>
+          </div>
+          <button id="btn-onboard-signout" class="btn btn-outline btn-sm">Sign out</button>
+        </div>
+
+        <div class="card card-tint" style="margin-top: 18px;">
+          <h3>Join via Invite Code</h3>
+          <p class="muted" style="margin: 4px 0 10px;">Paste the Student or Supervisor invite code from the teacher.</p>
+          <div class="row-gap">
+            <input id="join-code-input" placeholder="e.g. STU7K2M9" style="flex:1;" />
+            <button id="btn-join-code" class="btn btn-outline">Join</button>
+          </div>
+        </div>
+
+        <form id="form-create-assignment" class="card" style="margin-top: 16px;">
+          <h3>Create Tutoring Assignment</h3>
+          <div class="form-grid">
+            <label class="field">Title
+              <input name="title" required placeholder="Fall 2026 Math & Physics" />
+            </label>
+            <label class="field">Mode
+              <select name="mode">
+                <option value="teacher_student">Teacher–Student</option>
+                <option value="solo">Solo Study</option>
+                <option value="parent">Parent–Child</option>
+              </select>
+            </label>
+            <label class="field">Student Name (optional)
+              <input name="studentName" placeholder="Student name" />
+            </label>
+          </div>
+          <label class="row-gap" style="margin-top: 12px; font-size: 13px;">
+            <input type="checkbox" name="linkSelf" style="width:auto;" />
+            Also link my account as Student (for testing Android + Web together)
+          </label>
+          <button type="submit" class="btn btn-primary btn-block" style="margin-top: 14px;">Create & Sync</button>
+        </form>
+      </section>
+    </main>
+  `;
+}
+
+function renderActiveTab(role, assignment, standings, correlation) {
+  switch (state.activeTab) {
+    case "overview": return renderTeacherOverview(assignment, correlation);
+    case "session_log":
+      return renderSessionLogComponent({
+        assignment,
+        courses: state.data.courses,
+        topics: state.data.topics,
+        plannedSessions: state.data.plannedSessions,
+        sessionRecords: state.data.sessionRecords,
+        sessionNotes: state.data.sessionNotes,
+        incidents: state.data.incidents,
+        recentLateCount: countRecentLates(state.data.sessionRecords, 3),
+        uiState: state.sessionLogUi,
+        esc,
+        formatTimeMs,
+        formatDateTimeMs,
+        todayIso
+      });
+    case "plan": return renderTeacherPlan(assignment);
+    case "courses": return renderTeacherCoursesAndBulkGrades(assignment, standings, correlation);
+    case "materials": return renderTeacherMaterials(assignment, standings);
+    case "oversight": return renderTeacherOversight(assignment);
+    case "deliverables": return renderTeacherDeliverablesAndSettings(assignment, standings);
+    case "sup_escalations": return renderSupervisorEscalations();
+    case "sup_academics": return renderSupervisorAcademics(standings, correlation);
+    case "sup_deliverables": return renderSupervisorDeliverables(assignment, standings);
+    case "sup_feedback": return renderSupervisorFeedback();
+    case "stu_plan": return renderStudentReadOnlyPlan();
+    case "stu_courses": return renderStudentReadOnlyCourses(standings);
+    default: return "";
+  }
+}
+
+function renderTeacherOverview(assignment, correlation) {
+  const records = [...state.data.sessionRecords].sort((a, b) => (b.actualStartTimeMs || 0) - (a.actualStartTimeMs || 0));
+  const activeRec = records.find((r) => r.detailState === "in_progress");
+  const waitingRec = records.find((r) => r.detailState === "waiting_details");
+  const recentLateCount = countRecentLates(records, 3);
+  const reschedules = [...state.data.rescheduleRequests].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+  const courseMap = Object.fromEntries(state.data.courses.map((c) => [c.id, c]));
+
+  const agedLates = countActiveAgedIncidents(state.data.incidents, assignment.agingWeeks || 7, assignment.lateThresholdWeeks || 2, ["late_15_plus"]);
+  const agedNoShows = countActiveAgedIncidents(state.data.incidents, assignment.agingWeeks || 7, assignment.noShowThresholdWeeks || 4, ["unexplained_absence", "no_show_30_plus", "declined_under_24h"]);
+  let nudge = "";
+  if (assignment.mode !== "parent") {
+    if (agedNoShows.length >= (assignment.noShowThresholdCount || 2)) {
+      nudge = `Threshold reached: ${agedNoShows.length} absences/no-shows in ${assignment.noShowThresholdWeeks || 4} weeks. Consider logging a check-in.`;
+    } else if (agedLates.length >= (assignment.lateThresholdCount || 3)) {
+      nudge = `Threshold reached: ${agedLates.length} late starts (15m+) in ${assignment.lateThresholdWeeks || 2} weeks. Consider logging a check-in.`;
+    }
+  }
+
+  return `
+    ${nudge ? `<div class="card card-warn"><strong>Pattern Nudge (Teacher Only):</strong> ${esc(nudge)}</div>` : ""}
+
+    <section class="card card-highlight">
+      <div class="row-between">
+        <div>
+          <div class="brand-eyebrow">Live Session Control</div>
+          <h3>${activeRec ? `In progress since ${formatTimeMs(activeRec.actualStartTimeMs)}` : waitingRec ? `Stopped at ${formatTimeMs(waitingRec.actualEndTimeMs)} — complete details` : "Ready to log a session"}</h3>
+          ${recentLateCount > 0 && assignment.mode !== "parent" ? `<div class="muted">Recent context: ${recentLateCount} late start(s) in the past 3 weeks.</div>` : ""}
+        </div>
+        <div class="row-gap">
+          ${
+            activeRec
+              ? `<button id="btn-stop-session" class="btn btn-secondary">Stop Session</button>`
+              : !waitingRec
+              ? `
+                <select id="start-punctuality" style="width:auto;">
+                  <option value="on_time">On time</option>
+                  ${assignment.mode !== "parent" ? `<option value="late">Late (15m+ logs incident)</option>` : ""}
+                  <option value="teacher_delay">Delay on my end</option>
+                </select>
+                <input id="start-late-mins" type="number" value="15" min="1" max="180" style="width:80px;" title="Late minutes" />
+                <button id="btn-start-session" class="btn btn-primary">Start Now</button>
+              `
+              : ""
+          }
+        </div>
+      </div>
+
+      ${
+        waitingRec
+          ? `<form id="form-complete-session" class="card" style="margin-top:14px;">
+              <h4>Complete Post-Session Log (&lt;30s)</h4>
+              <div class="form-grid">
+                <label class="field">Course
+                  <select name="courseId">
+                    ${state.data.courses.map((c) => `<option value="${esc(c.id)}">${esc(c.code)} · ${esc(c.title)}</option>`).join("")}
+                  </select>
+                </label>
+                <label class="field">Method Used
+                  <select name="methodUsed">
+                    ${COVERAGE_METHODS.map((m) => `<option value="${esc(m.key)}">${esc(m.label)}</option>`).join("")}
+                  </select>
+                </label>
+                <label class="field">Behavior / Exception Note (optional)
+                  <select name="noteCategory">
+                    <option value="">None (No note)</option>
+                    ${NOTE_CATEGORIES.filter((n) => assignment.mode !== "parent" || n.type === "positive")
+                      .map((n) => `<option value="${esc(n.key)}">${esc(n.type.toUpperCase())}: ${esc(n.label)}</option>`)
+                      .join("")}
+                  </select>
+                </label>
+                <label class="field">Note Comment
+                  <input name="noteComment" placeholder="Optional detail" />
+                </label>
+              </div>
+              <button type="submit" class="btn btn-primary" style="margin-top:12px;">Save Session Details</button>
+            </form>`
+          : ""
+      }
+    </section>
+
+    <div class="grid-2" style="margin-top:16px;">
+      <section class="card">
+        <h3>Reschedule Queue (${reschedules.length})</h3>
+        ${
+          reschedules.length === 0
+            ? `<p class="muted" style="margin-top:8px;">No reschedule requests.</p>`
+            : reschedules
+                .map(
+                  (r) => `
+              <div class="card card-tint" style="margin-top:10px; padding:12px;">
+                <div class="row-between">
+                  <strong>${esc(r.proposedDate)} at ${esc(r.proposedTime)}</strong>
+                  <span class="pill">${esc(r.state.toUpperCase())}</span>
+                </div>
+                <div class="muted">Original: ${esc(r.originalSlot)} · Reason: ${esc(r.reason)}</div>
+                ${
+                  r.state === "requested"
+                    ? `<div class="row-gap" style="margin-top:8px;">
+                        <button class="btn btn-primary btn-sm btn-resched-approve" data-id="${esc(r.id)}">Approve</button>
+                        <button class="btn btn-outline btn-sm btn-resched-decline" data-id="${esc(r.id)}">Decline</button>
+                      </div>`
+                    : ""
+                }
+              </div>`
+                )
+                .join("")
+        }
+      </section>
+
+      <section class="card">
+        <h3>Honest Correlation Check</h3>
+        <div class="stat-val" style="font-size:20px; margin-top:8px;">${esc(correlation.verdict)}</div>
+        <p class="muted" style="margin-top:6px;">${esc(correlation.detail)}</p>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:16px;">
+      <div class="row-between">
+        <h3>Session Log &amp; Post-Facto Timestamp Editor</h3>
+        <button id="btn-open-session-log" class="btn btn-outline btn-sm">Open Full Session Log →</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Start</th>
+              <th>End</th>
+              <th>Courses</th>
+              <th>Method</th>
+              <th>Punctuality</th>
+              <th>Adjust (min)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              records.length === 0
+                ? `<tr><td colspan="7" class="muted">No sessions recorded yet.</td></tr>`
+                : records
+                    .map((rec) => {
+                      const cNames = (rec.courseIds || []).map((id) => courseMap[id]?.code || "").filter(Boolean).join(", ");
+                      const dur = rec.actualEndTimeMs > rec.actualStartTimeMs ? Math.round((rec.actualEndTimeMs - rec.actualStartTimeMs) / 60000) : 60;
+                      return `
+                        <tr>
+                          <td>${esc(rec.date)}</td>
+                          <td class="mono">${esc(formatTimeMs(rec.actualStartTimeMs))}</td>
+                          <td class="mono">${esc(formatTimeMs(rec.actualEndTimeMs))}</td>
+                          <td>${esc(cNames || "General")}</td>
+                          <td>${esc(rec.methodUsed)}</td>
+                          <td><span class="pill">${esc(rec.punctualityFlag)}</span></td>
+                          <td>
+                            <div class="row-gap">
+                              <input type="number" class="ts-dur-input" data-id="${esc(rec.id)}" value="${dur}" style="width:70px;" />
+                              <button class="btn btn-outline btn-sm btn-save-ts" data-id="${esc(rec.id)}" data-start="${rec.actualStartTimeMs}">Update</button>
+                            </div>
+                          </td>
+                        </tr>`;
+                    })
+                    .join("")
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderTeacherPlan(assignment) {
+  const plans = [...state.data.weeklyPlans].sort((a, b) => (b.weekStart || "").localeCompare(a.weekStart || ""));
+  const activePlan = plans[0] || null;
+  const sessions = [...state.data.plannedSessions]
+    .filter((s) => !activePlan || s.planId === activePlan.id)
+    .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`));
+  const courseMap = Object.fromEntries(state.data.courses.map((c) => [c.id, c]));
+
+  return `
+    <section class="card">
+      <div class="row-between">
+        <div>
+          <h3>Weekly Plan Editor (Saturday Publish)</h3>
+          <div class="muted">${activePlan ? `Current: ${esc(activePlan.title)} · v${activePlan.version} (${esc(activePlan.publishState.toUpperCase())}) · Last updated ${esc(formatTs(activePlan.publishedAt || activePlan.updatedAt))}` : "No weekly plan created yet."}</div>
+        </div>
+      </div>
+      <form id="form-weekly-plan" class="form-grid">
+        <label class="field">Plan Title
+          <input name="title" required value="${esc(activePlan?.title || "Weekly Tutoring Plan")}" />
+        </label>
+        <label class="field">Week Start (YYYY-MM-DD)
+          <input name="weekStart" required value="${esc(activePlan?.weekStart || todayIso())}" />
+        </label>
+        <label class="field">Change Summary
+          <input name="changeSummary" placeholder="e.g. Added exam prep slot" />
+        </label>
+        <div class="row-gap" style="align-items:end;">
+          <button type="submit" data-publish="true" class="btn btn-primary">Publish to Student</button>
+          <button type="submit" data-publish="false" class="btn btn-outline">Save Draft</button>
+        </div>
+      </form>
+      ${
+        activePlan?.versionHistory?.length
+          ? `<div class="muted" style="margin-top:10px;">Version history: ${activePlan.versionHistory.map(esc).join(" · ")}</div>`
+          : ""
+      }
+    </section>
+
+    ${
+      activePlan
+        ? `<section class="card">
+            <h3>Add Session Slot (Open Scheduling — Zero Conflict Locks)</h3>
+            <form id="form-add-planned-session" class="form-grid">
+              <label class="field">Date
+                <input name="date" type="date" required value="${todayIso()}" />
+              </label>
+              <label class="field">Start Time
+                <input name="startTime" type="time" required value="17:00" />
+              </label>
+              <label class="field">Duration (min)
+                <input name="durationMinutes" type="number" required value="60" min="15" max="360" />
+              </label>
+              <label class="field">Session Type
+                <select name="sessionType">
+                  <option value="regular">Regular session</option>
+                  <option value="special_project">Special project / extra</option>
+                  <option value="exam_revision">Exam revision</option>
+                </select>
+              </label>
+              <label class="field">Course
+                <select name="courseId">
+                  <option value="">General</option>
+                  ${state.data.courses.map((c) => `<option value="${esc(c.id)}">${esc(c.code)} · ${esc(c.title)}</option>`).join("")}
+                </select>
+              </label>
+              <label class="field">Notes
+                <input name="notes" placeholder="Topics or prep" />
+              </label>
+              <div style="display:flex;align-items:end;">
+                <button type="submit" class="btn btn-primary">Add Slot</button>
+              </div>
+            </form>
+
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Date</th><th>Time</th><th>Duration</th><th>Type</th><th>Course</th><th>Status</th></tr></thead>
+                <tbody>
+                  ${
+                    sessions.length === 0
+                      ? `<tr><td colspan="6" class="muted">No slots in this week's plan yet.</td></tr>`
+                      : sessions
+                          .map((s) => {
+                            const cText = (s.courseIds || []).map((id) => courseMap[id]?.code || "").filter(Boolean).join(", ");
+                            return `<tr>
+                              <td>${esc(s.date)}</td>
+                              <td class="mono">${esc(s.startTime)}</td>
+                              <td>${s.durationMinutes}m</td>
+                              <td>${esc(s.sessionType)}</td>
+                              <td>${esc(cText || "General")}</td>
+                              <td><span class="pill">${esc(s.status)}</span></td>
+                            </tr>`;
+                          })
+                          .join("")
+                  }
+                </tbody>
+              </table>
+            </div>
+          </section>`
+        : ""
+    }
+  `;
+}
+
+function renderTeacherCoursesAndBulkGrades(assignment, standings) {
+  const assessments = [...state.data.assessments].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const courseMap = Object.fromEntries(state.data.courses.map((c) => [c.id, c]));
+
+  return `
+    <div class="grid-2">
+      <section class="card">
+        <h3>Add Course</h3>
+        <form id="form-add-course" class="form-grid">
+          <label class="field">Title<input name="title" required placeholder="Calculus I" /></label>
+          <label class="field">Code<input name="code" required placeholder="MATH101" /></label>
+          <label class="field">Semester<input name="semester" required value="Fall 2026" /></label>
+          <label class="field">Target Grade %<input name="targetGrade" type="number" value="90" min="0" max="100" /></label>
+          <label class="field">Schedule<input name="schedule" placeholder="Sat/Mon 17:00" /></label>
+          <div style="display:flex;align-items:end;">
+            <button type="submit" class="btn btn-primary">Add Course</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <h3>Add Topic / Chapter</h3>
+        <form id="form-add-topic" class="form-grid">
+          <label class="field">Course
+            <select name="courseId" required>
+              ${state.data.courses.map((c) => `<option value="${esc(c.id)}">${esc(c.code)}</option>`).join("")}
+            </select>
+          </label>
+          <label class="field">Topic Title<input name="title" required placeholder="Derivatives & Chain Rule" /></label>
+          <label class="field">Order<input name="chapterOrder" type="number" value="1" min="1" /></label>
+          <label class="field">Examinable
+            <select name="examinable">
+              <option value="true">Yes (Exam readiness)</option>
+              <option value="false">No (Supplementary)</option>
+            </select>
+          </label>
+          <div style="display:flex;align-items:end;">
+            <button type="submit" class="btn btn-outline">Add Topic</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:16px;">
+      <div class="row-between">
+        <div>
+          <h3>Bulk Table Grade Entry</h3>
+          <div class="muted">Spreadsheet-style entry — edit multiple scores and save together.</div>
+        </div>
+        ${assessments.length ? `<button id="btn-save-bulk-grades" class="btn btn-primary">Save All Grades</button>` : ""}
+      </div>
+
+      <form id="form-add-assessment" class="form-grid" style="margin-top:12px; padding-top:12px; border-top:1px solid var(--border);">
+        <label class="field">Course
+          <select name="courseId" required>
+            ${state.data.courses.map((c) => `<option value="${esc(c.id)}">${esc(c.code)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field">Assessment Title<input name="title" required placeholder="Midterm 1" /></label>
+        <label class="field">Type
+          <select name="type">
+            <option value="quiz">Quiz</option>
+            <option value="midterm">Midterm</option>
+            <option value="final">Final</option>
+            <option value="assignment">Assignment</option>
+            <option value="project">Project</option>
+          </select>
+        </label>
+        <label class="field">Date<input name="date" type="date" value="${todayIso()}" required /></label>
+        <label class="field">Weight %<input name="weight" type="number" value="20" min="0" max="100" required /></label>
+        <label class="field">Max Score<input name="maxScore" type="number" value="100" min="1" max="1000" required /></label>
+        <div style="display:flex;align-items:end;"><button type="submit" class="btn btn-outline">+ Assessment</button></div>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Course</th><th>Assessment</th><th>Type</th><th>Date</th><th>Weight</th><th>Score</th><th>Max</th></tr>
+          </thead>
+          <tbody>
+            ${
+              assessments.length === 0
+                ? `<tr><td colspan="7" class="muted">No assessments created yet.</td></tr>`
+                : assessments
+                    .map(
+                      (a) => `
+                  <tr>
+                    <td><strong>${esc(courseMap[a.courseId]?.code || "—")}</strong></td>
+                    <td>${esc(a.title)}</td>
+                    <td>${esc(a.type.toUpperCase())}</td>
+                    <td class="mono">${esc(a.date)}</td>
+                    <td>${a.weight}%</td>
+                    <td><input type="number" step="0.1" class="bulk-score-input" data-id="${esc(a.id)}" value="${a.score ?? ""}" placeholder="Pending" style="width:95px;" /></td>
+                    <td>${a.maxScore}</td>
+                  </tr>`
+                    )
+                    .join("")
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="grid-2" style="margin-top:16px;">
+      ${standings
+        .map(
+          (s) => `
+        <div class="card">
+          <div class="row-between">
+            <h4>${esc(s.course.code)} · ${esc(s.course.title)}</h4>
+            <span class="pill primary">Readiness ${s.examReadinessPercent}%</span>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" style="width:${s.examReadinessPercent}%;"></div></div>
+          <div class="grid-2" style="margin-top:12px;">
+            <div class="stat-box">
+              <div class="stat-label">Current Standing</div>
+              <div class="stat-val">${s.currentWeightedAverage !== null ? `${Math.round(s.currentWeightedAverage)}%` : "Pending"}</div>
+              <div class="muted">${Math.round(s.completedWeight)}% graded</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Needed for ${Math.round(s.course.targetGrade)}%</div>
+              <div class="stat-val" style="color:var(--secondary);">${s.requiredAverageOnRemaining !== null ? `${Math.round(s.requiredAverageOnRemaining)}%` : "—"}</div>
+              <div class="muted">${Math.round(s.remainingWeight)}% left</div>
+            </div>
+          </div>
+          ${
+            s.comprehensionAlerts.length
+              ? `<div class="card card-warn" style="margin-top:10px; padding:10px;">
+                  <strong>Comprehension Check:</strong>
+                  ${s.comprehensionAlerts.map((a) => `<div style="font-size:12px;margin-top:4px;">• ${esc(a)}</div>`).join("")}
+                </div>`
+              : ""
+          }
+          <div style="margin-top:10px;">
+            ${s.topics
+              .map(
+                (t) => `<div class="row-between" style="padding:4px 0; border-bottom:1px dashed var(--border);">
+                  <span>${t.chapterOrder}. ${esc(t.title)}</span>
+                  <button class="btn btn-outline btn-sm btn-toggle-topic" data-id="${esc(t.id)}" data-covered="${t.covered ? "true" : "false"}">${t.covered ? "Covered" : "Mark Covered"}</button>
+                </div>`
+              )
+              .join("")}
+          </div>
+        </div>`
+        )
+        .join("")}
+    </section>
+  `;
+}
+
+function renderTeacherMaterials(assignment, standings) {
+  return `
+    <section class="card">
+      <h3>Attach Google Drive Course File</h3>
+      <form id="form-add-material" class="form-grid">
+        <label class="field">Course
+          <select name="courseId" required>
+            ${state.data.courses.map((c) => `<option value="${esc(c.id)}">${esc(c.code)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field">Folder
+          <select name="folderType" required>
+            ${MATERIAL_FOLDERS.map((f) => `<option value="${esc(f.key)}">${esc(f.label)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="field">File Title<input name="title" required placeholder="Week 3 Problem Set" /></label>
+        <label class="field">Google Drive URL<input name="driveUrl" required value="https://drive.google.com/" /></label>
+        <div style="display:flex;align-items:end;"><button type="submit" class="btn btn-primary">Attach File</button></div>
+      </form>
+    </section>
+
+    <section class="grid-2" style="margin-top:16px;">
+      ${standings
+        .map(
+          (s) => `
+        <div class="card">
+          <div class="row-between">
+            <h4>${esc(s.course.code)} · Course File</h4>
+            <span class="pill ${s.folderCompletenessCount === 4 ? "tertiary" : "secondary"}">${s.folderCompletenessCount}/4 Folders Complete</span>
+          </div>
+          ${MATERIAL_FOLDERS.map((f) => {
+            const items = s.materials.filter((m) => m.folderType === f.key);
+            return `<div style="margin-top:10px;">
+              <div class="row-between">
+                <strong>${esc(f.label)}</strong>
+                <span class="muted">${items.length ? `${items.length} file(s)` : "Empty"}</span>
+              </div>
+              ${items.map((m) => `<div><a href="${esc(m.driveUrl)}" target="_blank" rel="noopener">${esc(m.title)} ↗</a></div>`).join("")}
+            </div>`;
+          }).join("")}
+        </div>`
+        )
+        .join("")}
+    </section>
+  `;
+}
+
+function renderTeacherOversight(assignment) {
+  const isParent = assignment.mode === "parent";
+  const notes = isParent
+    ? state.data.sessionNotes.filter((n) => n.noteType === "positive")
+    : state.data.sessionNotes;
+
+  return `
+    <div class="grid-2">
+      <section class="card">
+        <h3>Session Behavior Notes (Teacher &amp; Student Only)</h3>
+        <p class="muted">Never exposed to Supervisor unless you explicitly escalate.</p>
+        ${
+          notes.length === 0
+            ? `<p class="muted" style="margin-top:10px;">No notes recorded yet.</p>`
+            : notes
+                .map(
+                  (n) => `<div class="card card-tint" style="margin-top:10px; padding:10px;">
+                    <span class="pill ${n.noteType === "concern" ? "secondary" : "tertiary"}">${esc(n.noteType.toUpperCase())}</span>
+                    <strong style="margin-left:6px;">${esc(n.category)}</strong>
+                    ${n.comment ? `<div class="muted" style="margin-top:4px;">${esc(n.comment)}</div>` : ""}
+                  </div>`
+                )
+                .join("")
+        }
+      </section>
+
+      <section class="card">
+        <h3>Monthly Teaching Feedback Aggregates</h3>
+        <p class="muted">Anonymized monthly averages only — individual session feedback remains confidential to Supervisor.</p>
+        ${
+          state.data.teachingFeedbackMonthly.length === 0
+            ? `<p class="muted" style="margin-top:10px;">No monthly aggregates yet.</p>`
+            : state.data.teachingFeedbackMonthly
+                .map((m) => {
+                  const c = Math.max(1, m.responseCount || 1);
+                  return `<div class="card card-tint" style="margin-top:10px; padding:12px;">
+                    <strong>${esc(m.monthKey)} (${m.responseCount} response(s))</strong>
+                    <div class="mono" style="margin-top:4px;">
+                      Pace ${(m.paceSum / c).toFixed(1)} · Clarity ${(m.claritySum / c).toFixed(1)} · Method ${(m.methodSum / c).toFixed(1)} · Delivery ${(m.deliverySum / c).toFixed(1)}
+                    </div>
+                  </div>`;
+                })
+                .join("")
+        }
+      </section>
+    </div>
+
+    ${
+      !isParent
+        ? `<div class="grid-2" style="margin-top:16px;">
+            <section class="card">
+              <h3>Incidents &amp; Check-Ins</h3>
+              <form id="form-checkin" class="row-gap" style="margin-top:10px;">
+                <input name="note" required placeholder="Log private check-in with student..." style="flex:1;" />
+                <button type="submit" class="btn btn-outline">Save Check-In</button>
+              </form>
+              ${state.data.incidents
+                .map(
+                  (inc) => `<div class="row-between" style="padding:8px 0; border-bottom:1px solid var(--border);">
+                    <div>
+                      <strong>${esc(inc.category)}</strong> ${inc.voided ? "(VOIDED)" : ""}
+                      <div class="muted">${esc(formatDateTimeMs(inc.occurredAtMs))} · Reason: ${esc(inc.studentReason)}</div>
+                    </div>
+                    <button class="btn btn-outline btn-sm btn-void-incident" data-id="${esc(inc.id)}" data-voided="${inc.voided ? "true" : "false"}">${inc.voided ? "Restore" : "Void"}</button>
+                  </div>`
+                )
+                .join("")}
+            </section>
+
+            <section class="card">
+              <h3>Deliberate Escalation to Supervisor</h3>
+              <form id="form-escalation" style="margin-top:10px; display:flex; flex-direction:column; gap:8px;">
+                <input name="title" required placeholder="Escalation title" />
+                <textarea name="summary" required placeholder="Describe pattern and prior student check-in..."></textarea>
+                <button type="submit" class="btn btn-secondary">Send Escalation with Evidence</button>
+              </form>
+              ${state.data.escalations
+                .map(
+                  (e) => `<div class="card card-tint" style="margin-top:10px; padding:10px;">
+                    <div class="row-between"><strong>${esc(e.title)}</strong><span class="pill">${esc(e.status.toUpperCase())}</span></div>
+                    <div class="muted">${esc(e.summary)}</div>
+                    ${e.supervisorResponse ? `<div style="margin-top:4px; color:var(--primary);">Supervisor: ${esc(e.supervisorResponse)}</div>` : ""}
+                  </div>`
+                )
+                .join("")}
+            </section>
+          </div>`
+        : ""
+    }
+  `;
+}
+
+function renderTeacherDeliverablesAndSettings(assignment, standings) {
+  return `
+    <section class="card">
+      <div class="row-between">
+        <div>
+          <h3>Semester Descriptive Report</h3>
+          <div class="muted">Auto-drafts from course standing, readiness, session hours, and comprehension patterns.</div>
+        </div>
+        <div class="row-gap no-print">
+          <button id="btn-autodraft-report" class="btn btn-outline">Auto-Draft</button>
+          <button id="btn-print-report" class="btn btn-outline">Print / PDF</button>
+        </div>
+      </div>
+
+      <form id="form-report-settings" style="margin-top:14px;">
+        <div class="form-grid">
+          <label class="field">Report Status
+            <select name="reportStatus">
+              ${["not_started", "draft", "ready", "submitted"]
+                .map((st) => `<option value="${st}" ${assignment.reportStatus === st ? "selected" : ""}>${st.replace("_", " ").toUpperCase()}</option>`)
+                .join("")}
+            </select>
+          </label>
+          <label class="field">Late Threshold Count<input name="lateThresholdCount" type="number" value="${assignment.lateThresholdCount || 3}" /></label>
+          <label class="field">Late Window (Weeks)<input name="lateThresholdWeeks" type="number" value="${assignment.lateThresholdWeeks || 2}" /></label>
+          <label class="field">No-Show Threshold Count<input name="noShowThresholdCount" type="number" value="${assignment.noShowThresholdCount || 2}" /></label>
+          <label class="field">No-Show Window (Weeks)<input name="noShowThresholdWeeks" type="number" value="${assignment.noShowThresholdWeeks || 4}" /></label>
+          <label class="field">Incident Aging (6–8w)<input name="agingWeeks" type="number" value="${assignment.agingWeeks || 7}" /></label>
+        </div>
+        <label class="field" style="margin-top:12px;">Descriptive Report Body
+          <textarea id="report-textarea" name="descriptiveReportText" rows="10">${esc(assignment.descriptiveReportText || "")}</textarea>
+        </label>
+        <button type="submit" class="btn btn-primary" style="margin-top:12px;">Save Report &amp; Settings</button>
+      </form>
+    </section>
+  `;
+}
+
+function renderSupervisorEscalations() {
+  return `
+    <section class="card">
+      <h3>Supervisor Escalation Inbox</h3>
+      <p class="muted">Shows only escalations explicitly assembled and sent by the teacher. Private behavior notes and minor incidents remain hidden.</p>
+      ${
+        state.data.escalations.length === 0
+          ? `<p class="muted" style="margin-top:12px;">No active escalations.</p>`
+          : state.data.escalations
+              .map(
+                (e) => `<form class="card card-tint form-sup-esc" data-id="${esc(e.id)}" style="margin-top:12px;">
+                  <div class="row-between">
+                    <h4>${esc(e.title)}</h4>
+                    <span class="pill secondary">${esc(e.status.toUpperCase())}</span>
+                  </div>
+                  <p style="margin-top:6px;">${esc(e.summary)}</p>
+                  ${e.checkInSummary ? `<div class="muted" style="margin-top:4px;">Check-in: ${esc(e.checkInSummary)}</div>` : ""}
+                  ${(e.evidenceItems || []).map((ev) => `<div class="mono" style="margin-top:2px;">• ${esc(ev)}</div>`).join("")}
+                  <div class="form-grid" style="margin-top:10px;">
+                    <label class="field">Status
+                      <select name="status">
+                        <option value="open" ${e.status === "open" ? "selected" : ""}>Open</option>
+                        <option value="acknowledged" ${e.status === "acknowledged" ? "selected" : ""}>Acknowledged</option>
+                        <option value="resolved" ${e.status === "resolved" ? "selected" : ""}>Resolved</option>
+                      </select>
+                    </label>
+                    <label class="field">Supervisor Response
+                      <input name="supervisorResponse" value="${esc(e.supervisorResponse || "")}" placeholder="Guidance or follow-up decision..." />
+                    </label>
+                  </div>
+                  <button type="submit" class="btn btn-primary btn-sm" style="margin-top:10px;">Update Escalation</button>
+                </form>`
+              )
+              .join("")
+      }
+    </section>
+  `;
+}
+
+function renderSupervisorAcademics(standings, correlation) {
+  return `
+    <section class="card card-tint">
+      <h3>Honest Correlation Check</h3>
+      <div class="stat-val" style="font-size:20px; margin-top:6px;">${esc(correlation.verdict)}</div>
+      <p class="muted">${esc(correlation.detail)}</p>
+    </section>
+    <div class="grid-2" style="margin-top:16px;">
+      ${standings
+        .map(
+          (s) => `<div class="card">
+            <h4>${esc(s.course.code)} · ${esc(s.course.title)}</h4>
+            <div class="muted">Exam Readiness: ${s.examReadinessPercent}% (${s.coveredExaminableCount}/${s.totalExaminableCount} topics)</div>
+            <div class="progress-bar"><div class="progress-fill" style="width:${s.examReadinessPercent}%;"></div></div>
+            <div style="margin-top:10px;">Weighted Standing: <strong>${s.currentWeightedAverage !== null ? `${Math.round(s.currentWeightedAverage)}%` : "Pending"}</strong></div>
+          </div>`
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderSupervisorDeliverables(assignment, standings) {
+  return `
+    <section class="card">
+      <div class="row-between">
+        <h3>Semester Descriptive Report</h3>
+        <span class="pill primary">${esc((assignment.reportStatus || "not_started").replace("_", " ").toUpperCase())}</span>
+      </div>
+      <pre style="white-space:pre-wrap; font-family:var(--font-sans); margin-top:12px;">${esc(assignment.descriptiveReportText || "Not drafted yet.")}</pre>
+    </section>
+    <section class="card" style="margin-top:16px;">
+      <h3>4-Folder Course File Completeness</h3>
+      ${standings
+        .map(
+          (s) => `<div class="row-between" style="padding:8px 0; border-bottom:1px solid var(--border);">
+            <strong>${esc(s.course.code)} · ${esc(s.course.title)}</strong>
+            <span class="pill ${s.folderCompletenessCount === 4 ? "tertiary" : "secondary"}">${s.folderCompletenessCount}/4 folders ready</span>
+          </div>`
+        )
+        .join("")}
+    </section>
+  `;
+}
+
+function renderSupervisorFeedback() {
+  return `
+    <section class="card">
+      <h3>Confidential Student Teaching Feedback</h3>
+      <p class="muted">Only Student &amp; Supervisor can read individual session evaluations. Teacher sees monthly averages only.</p>
+      ${
+        state.data.teachingFeedback.length === 0
+          ? `<p class="muted" style="margin-top:12px;">No evaluations submitted yet.</p>`
+          : state.data.teachingFeedback
+              .map(
+                (f) => `<div class="card card-tint" style="margin-top:10px;">
+                  <div class="mono">${esc(f.monthKey)} · Pace ${f.paceRating}/5 · Clarity ${f.clarityRating}/5 · Method ${f.methodRating}/5 · Delivery ${f.deliveryRating}/5</div>
+                  ${f.comment ? `<p style="margin-top:6px;">${esc(f.comment)}</p>` : ""}
+                </div>`
+              )
+              .join("")
+      }
+    </section>
+  `;
+}
+
+function renderStudentReadOnlyPlan() {
+  const published = [...state.data.weeklyPlans]
+    .filter((p) => p.publishState === "published")
+    .sort((a, b) => (b.weekStart || "").localeCompare(a.weekStart || ""))[0];
+  const sessions = published
+    ? state.data.plannedSessions
+        .filter((s) => s.planId === published.id)
+        .sort((a, b) => `${a.date} ${a.startTime}`.localeCompare(`${b.date} ${b.startTime}`))
+    : [];
+
+  return `
+    <div class="card card-highlight">
+      <strong>Mobile Companion:</strong> Use the <strong>TutorSync Android App</strong> for native offline session alarms and post-session reflections. This web portal gives a clean read-only view of your schedule, materials, and grades.
+    </div>
+    <section class="card" style="margin-top:16px;">
+      <h3>Weekly Plan</h3>
+      <div class="muted">${published ? `${esc(published.title)} · Last updated: ${esc(formatTs(published.publishedAt || published.updatedAt))}` : "Waiting for teacher's Saturday publish."}</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th>Time</th><th>Duration</th><th>Type</th><th>Notes</th></tr></thead>
+          <tbody>
+            ${
+              sessions.length === 0
+                ? `<tr><td colspan="5" class="muted">No published sessions yet.</td></tr>`
+                : sessions
+                    .map(
+                      (s) => `<tr>
+                        <td>${esc(s.date)}</td>
+                        <td class="mono">${esc(s.startTime)}</td>
+                        <td>${s.durationMinutes}m</td>
+                        <td>${esc(s.sessionType)}</td>
+                        <td>${esc(s.notes)}</td>
+                      </tr>`
+                    )
+                    .join("")
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderStudentReadOnlyCourses(standings) {
+  return `
+    <div class="grid-2">
+      ${standings
+        .map(
+          (s) => `<section class="card">
+            <h4>${esc(s.course.code)} · ${esc(s.course.title)}</h4>
+            <div class="muted">Standing: ${s.currentWeightedAverage !== null ? `${Math.round(s.currentWeightedAverage)}%` : "Pending"} · Exam Readiness: ${s.examReadinessPercent}%</div>
+            <div style="margin-top:10px;">
+              ${s.assessments
+                .map(
+                  (a) => `<div class="row-between" style="padding:4px 0; border-bottom:1px dashed var(--border);">
+                    <span>${esc(a.title)} (${a.weight}%)</span>
+                    <strong class="mono">${a.score !== null && a.score !== undefined ? `${a.score}/${a.maxScore}` : "Pending"}</strong>
+                  </div>`
+                )
+                .join("")}
+            </div>
+            <div style="margin-top:10px;">
+              <strong>Materials:</strong>
+              ${s.materials.map((m) => `<div><a href="${esc(m.driveUrl)}" target="_blank" rel="noopener">${esc(m.title)} ↗</a></div>`).join("") || `<div class="muted">None attached</div>`}
+            </div>
+          </section>`
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+// --- EVENT BINDINGS ---
+
+function bindOnboardingEvents() {
+  document.getElementById("btn-onboard-signout")?.addEventListener("click", handleSignOut);
+  document.getElementById("btn-join-code")?.addEventListener("click", async () => {
+    try {
+      const code = document.getElementById("join-code-input")?.value || "";
+      await redeemInviteCode(code);
+    } catch (e) {
+      toast(e.message || "Could not redeem code");
+    }
+  });
+  document.getElementById("form-create-assignment")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await createAssignment(
+        fd.get("title"),
+        fd.get("mode"),
+        fd.get("studentName"),
+        fd.get("linkSelf") === "on"
+      );
+    } catch (err) {
+      toast(err.message || "Failed to create workspace");
+    }
+  });
+}
+
+function bindLayoutEvents(assignment, role, standings) {
+  document.getElementById("btn-sign-out")?.addEventListener("click", handleSignOut);
+  document.getElementById("btn-new-workspace")?.addEventListener("click", () => {
+    state.assignments = [];
+    render();
+  });
+  document.getElementById("workspace-select")?.addEventListener("change", (e) => {
+    state.selectedAssignmentId = e.target.value;
+    state.roleOverride = null;
+    subscribeAssignmentStreams(currentAssignment());
+    render();
+  });
+  document.getElementById("role-select")?.addEventListener("change", (e) => {
+    state.roleOverride = e.target.value;
+    render();
+  });
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.activeTab = btn.dataset.tab;
+      render();
+    });
+  });
+
+  // Start session
+  document.getElementById("btn-start-session")?.addEventListener("click", async () => {
+    const flag = document.getElementById("start-punctuality")?.value || "on_time";
+    const mins = parseInt(document.getElementById("start-late-mins")?.value || "0", 10);
+    await addDoc(collection(db, "tutoring_assignments", assignment.id, "session_records"), {
+      plannedSessionId: "",
+      date: todayIso(),
+      actualStartTimeMs: Date.now(),
+      actualEndTimeMs: 0,
+      punctualityFlag: flag,
+      lateMinutes: flag === "late" ? Math.max(0, mins) : 0,
+      courseIds: [],
+      topicIds: [],
+      methodUsed: "new_material",
+      detailState: "in_progress",
+      studentFeedbackSubmitted: false,
+      ...baseMembersPayload(assignment),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    toast("Session started");
+  });
+
+  // Stop session
+  document.getElementById("btn-stop-session")?.addEventListener("click", async () => {
+    const active = state.data.sessionRecords.find((r) => r.detailState === "in_progress");
+    if (!active) return;
+    await updateDoc(doc(db, "tutoring_assignments", assignment.id, "session_records", active.id), {
+      actualEndTimeMs: Date.now(),
+      detailState: "waiting_details",
+      updatedAt: serverTimestamp()
+    });
+  });
+
+  // Complete session details
+  document.getElementById("form-complete-session")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const waiting = state.data.sessionRecords.find((r) => r.detailState === "waiting_details");
+    if (!waiting) return;
+    const fd = new FormData(e.target);
+    const courseId = fd.get("courseId");
+    const methodUsed = fd.get("methodUsed");
+    const noteCategory = fd.get("noteCategory");
+    const noteComment = (fd.get("noteComment") || "").toString().slice(0, 280);
+
+    await updateDoc(doc(db, "tutoring_assignments", assignment.id, "session_records", waiting.id), {
+      courseIds: courseId ? [courseId] : [],
+      methodUsed,
+      detailState: "completed",
+      updatedAt: serverTimestamp()
+    });
+
+    if (noteCategory) {
+      const catMeta = NOTE_CATEGORIES.find((n) => n.key === noteCategory);
+      await addDoc(collection(db, "tutoring_assignments", assignment.id, "session_notes"), {
+        sessionRecordId: waiting.id,
+        noteType: catMeta?.type || "positive",
+        category: noteCategory,
+        comment: noteComment,
+        teacherUid: assignment.teacherUid,
+        studentUid: assignment.studentUid || "",
+        memberUids: [assignment.teacherUid, assignment.studentUid].filter(Boolean),
+        createdAt: serverTimestamp()
+      });
+    }
+    if (waiting.punctualityFlag === "late" && (waiting.lateMinutes || 0) >= 15 && assignment.mode !== "parent") {
+      await addDoc(collection(db, "tutoring_assignments", assignment.id, "incidents"), {
+        sessionRecordId: waiting.id,
+        category: "late_15_plus",
+        studentReason: "pending",
+        voided: false,
+        occurredAtMs: waiting.actualStartTimeMs || Date.now(),
+        teacherUid: assignment.teacherUid,
+        studentUid: assignment.studentUid || "",
+        memberUids: [assignment.teacherUid, assignment.studentUid].filter(Boolean),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    }
+    toast("Session details saved & synced");
+  });
+
+  // Shortcut to full Session Log tab
+  document.getElementById("btn-open-session-log")?.addEventListener("click", () => {
+    state.activeTab = "session_log";
+    render();
+  });
+
+  if (state.activeTab === "session_log") {
+    bindSessionLogEvents({
+      db,
+      assignment,
+      sessionRecords: state.data.sessionRecords,
+      uiState: state.sessionLogUi,
+      baseMembersPayload,
+      onUiStateChange: () => render(),
+      toast
+    });
+  }
+
+  // Post-facto timestamp update
+  document.querySelectorAll(".btn-save-ts").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.id;
+      const startMs = parseInt(btn.dataset.start, 10);
+      const durInput = document.querySelector(`.ts-dur-input[data-id="${id}"]`);
+      const durMins = Math.max(5, parseInt(durInput?.value || "60", 10));
+      await updateDoc(doc(db, "tutoring_assignments", assignment.id, "session_records", id), {
+        actualEndTimeMs: startMs + durMins * 60000,
+        updatedAt: serverTimestamp()
+      });
+      toast("Session duration updated");
+    });
+  });
+
+  // Weekly plan save/publish
+  document.getElementById("form-weekly-plan")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const publishNow = e.submitter?.dataset?.publish === "true";
+    const fd = new FormData(e.target);
+    const existing = [...state.data.weeklyPlans].sort((a, b) => (b.weekStart || "").localeCompare(a.weekStart || ""))[0];
+    const title = fd.get("title").toString().slice(0, 120);
+    const weekStart = fd.get("weekStart").toString();
+    const changeSummary = fd.get("changeSummary").toString().slice(0, 300);
+
+    if (!existing) {
+      await addDoc(collection(db, "tutoring_assignments", assignment.id, "weekly_plans"), {
+        weekStart,
+        title,
+        publishState: publishNow ? "published" : "draft",
+        ...(publishNow ? { publishedAt: serverTimestamp() } : {}),
+        version: 1,
+        versionHistory: [`v1 · ${publishNow ? "Published" : "Draft"}`],
+        changeSummary,
+        ...baseMembersPayload(assignment),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    } else {
+      const nextVer = (existing.version || 1) + 1;
+      await updateDoc(doc(db, "tutoring_assignments", assignment.id, "weekly_plans", existing.id), {
+        weekStart,
+        title,
+        publishState: publishNow ? "published" : existing.publishState,
+        ...(publishNow ? { publishedAt: serverTimestamp() } : {}),
+        version: nextVer,
+        versionHistory: [...(existing.versionHistory || []), `v${nextVer} · ${changeSummary || "Updated"}`].slice(-30),
+        changeSummary,
+        updatedAt: serverTimestamp()
+      });
+    }
+    toast(publishNow ? "Weekly plan published to Android & Web" : "Draft saved");
+  });
+
+  // Add planned session
+  document.getElementById("form-add-planned-session")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const activePlan = [...state.data.weeklyPlans].sort((a, b) => (b.weekStart || "").localeCompare(a.weekStart || ""))[0];
+    if (!activePlan) return;
+    const fd = new FormData(e.target);
+    const cid = fd.get("courseId");
+    await addDoc(collection(db, "tutoring_assignments", assignment.id, "planned_sessions"), {
+      planId: activePlan.id,
+      date: fd.get("date"),
+      startTime: fd.get("startTime"),
+      durationMinutes: parseInt(fd.get("durationMinutes"), 10) || 60,
+      courseIds: cid ? [cid] : [],
+      topicIds: [],
+      sessionType: fd.get("sessionType"),
+      status: "planned",
+      alarmEnabled: true,
+      alarmLeadMinutes: 15,
+      notes: fd.get("notes").toString().slice(0, 500),
+      ...baseMembersPayload(assignment),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    toast("Session slot added");
+  });
+
+  // Add course
+  document.getElementById("form-add-course")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await addDoc(collection(db, "tutoring_assignments", assignment.id, "courses"), {
+      title: fd.get("title").toString().slice(0, 120),
+      code: fd.get("code").toString().toUpperCase().slice(0, 32),
+      instructor: "",
+      semester: fd.get("semester").toString().slice(0, 60),
+      schedule: fd.get("schedule").toString().slice(0, 120),
+      targetGrade: Number(fd.get("targetGrade") || 90),
+      driveRootUrl: "",
+      ...baseMembersPayload(assignment),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    e.target.reset();
+    toast("Course added");
+  });
+
+  // Add topic
+  document.getElementById("form-add-topic")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await addDoc(collection(db, "tutoring_assignments", assignment.id, "topics"), {
+      courseId: fd.get("courseId"),
+      title: fd.get("title").toString().slice(0, 160),
+      chapterOrder: parseInt(fd.get("chapterOrder"), 10) || 1,
+      examinable: fd.get("examinable") === "true",
+      covered: false,
+      latestUnderstanding: "unrated",
+      ...baseMembersPayload(assignment),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    e.target.reset();
+    toast("Topic added");
+  });
+
+  // Toggle topic covered
+  document.querySelectorAll(".btn-toggle-topic").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const covered = btn.dataset.covered === "true";
+      await updateDoc(doc(db, "tutoring_assignments", assignment.id, "topics", btn.dataset.id), {
+        covered: !covered,
+        updatedAt: serverTimestamp()
+      });
+    });
+  });
+
+  // Add assessment
+  document.getElementById("form-add-assessment")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await addDoc(collection(db, "tutoring_assignments", assignment.id, "assessments"), {
+      courseId: fd.get("courseId"),
+      title: fd.get("title").toString().slice(0, 140),
+      type: fd.get("type"),
+      date: fd.get("date"),
+      weight: Number(fd.get("weight") || 10),
+      coveredTopicIds: [],
+      maxScore: Number(fd.get("maxScore") || 100),
+      submittedWorkUrl: "",
+      ...baseMembersPayload(assignment),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    e.target.reset();
+    toast("Assessment added");
+  });
+
+  // Bulk save grades
+  document.getElementById("btn-save-bulk-grades")?.addEventListener("click", async () => {
+    const batch = writeBatch(db);
+    let count = 0;
+    document.querySelectorAll(".bulk-score-input").forEach((inp) => {
+      const val = inp.value.trim();
+      if (val !== "" && !Number.isNaN(Number(val))) {
+        batch.update(doc(db, "tutoring_assignments", assignment.id, "assessments", inp.dataset.id), {
+          score: Number(val),
+          updatedAt: serverTimestamp()
+        });
+        count++;
+      }
+    });
+    if (count > 0) {
+      await batch.commit();
+      toast(`Saved ${count} grade(s) to Cloud`);
+    }
+  });
+
+  // Add Drive material
+  document.getElementById("form-add-material")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await addDoc(collection(db, "tutoring_assignments", assignment.id, "materials"), {
+      title: fd.get("title").toString().slice(0, 160),
+      driveUrl: fd.get("driveUrl").toString().slice(0, 600),
+      folderType: fd.get("folderType"),
+      courseId: fd.get("courseId"),
+      topicId: "",
+      planId: "",
+      plannedSessionId: "",
+      ...baseMembersPayload(assignment),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    e.target.reset();
+    toast("Google Drive material linked");
+  });
+
+  // Reschedule responses
+  document.querySelectorAll(".btn-resched-approve").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await updateDoc(doc(db, "tutoring_assignments", assignment.id, "reschedule_requests", btn.dataset.id), {
+        state: "approved",
+        updatedAt: serverTimestamp()
+      });
+      toast("Reschedule approved");
+    });
+  });
+  document.querySelectorAll(".btn-resched-decline").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await updateDoc(doc(db, "tutoring_assignments", assignment.id, "reschedule_requests", btn.dataset.id), {
+        state: "declined",
+        updatedAt: serverTimestamp()
+      });
+      toast("Reschedule declined");
+    });
+  });
+
+  // Check-in & Void Incident & Escalation
+  document.getElementById("form-checkin")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await addDoc(collection(db, "tutoring_assignments", assignment.id, "check_ins"), {
+      note: fd.get("note").toString().slice(0, 400),
+      relatedIncidentIds: state.data.incidents.filter((i) => !i.voided).slice(0, 5).map((i) => i.id),
+      occurredAtMs: Date.now(),
+      teacherUid: assignment.teacherUid,
+      supervisorUid: assignment.supervisorUid || "",
+      memberUids: [assignment.teacherUid, assignment.supervisorUid].filter(Boolean),
+      createdAt: serverTimestamp()
+    });
+    e.target.reset();
+    toast("Check-in logged");
+  });
+
+  document.querySelectorAll(".btn-void-incident").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const voided = btn.dataset.voided === "true";
+      await updateDoc(doc(db, "tutoring_assignments", assignment.id, "incidents", btn.dataset.id), {
+        voided: !voided,
+        updatedAt: serverTimestamp()
+      });
+    });
+  });
+
+  document.getElementById("form-escalation")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const activeInc = state.data.incidents.filter((i) => !i.voided);
+    await addDoc(collection(db, "tutoring_assignments", assignment.id, "escalations"), {
+      title: fd.get("title").toString().slice(0, 160),
+      summary: fd.get("summary").toString().slice(0, 2000),
+      evidenceItems: activeInc.map((i) => `${formatDateTimeMs(i.occurredAtMs)}: ${i.category} (${i.studentReason})`),
+      checkInSummary: state.data.checkIns[0]?.note || "Check-in logged prior to escalation",
+      status: "open",
+      supervisorResponse: "",
+      teacherUid: assignment.teacherUid,
+      supervisorUid: assignment.supervisorUid || "",
+      memberUids: [assignment.teacherUid, assignment.supervisorUid].filter(Boolean),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    e.target.reset();
+    toast("Escalated to supervisor");
+  });
+
+  // Supervisor escalation response
+  document.querySelectorAll(".form-sup-esc").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      await updateDoc(doc(db, "tutoring_assignments", assignment.id, "escalations", form.dataset.id), {
+        status: fd.get("status"),
+        supervisorResponse: fd.get("supervisorResponse").toString().slice(0, 1000),
+        updatedAt: serverTimestamp()
+      });
+      toast("Escalation updated");
+    });
+  });
+
+  // Report & settings
+  document.getElementById("btn-autodraft-report")?.addEventListener("click", () => {
+    const draft = buildDescriptiveReportDraft(
+      assignment,
+      standings,
+      state.data.sessionRecords,
+      state.data.sessionNotes,
+      state.data.comprehensionEntries
+    );
+    const ta = document.getElementById("report-textarea");
+    if (ta) ta.value = draft;
+    toast("Semester draft generated");
+  });
+  document.getElementById("btn-print-report")?.addEventListener("click", () => window.print());
+  document.getElementById("form-report-settings")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await updateDoc(doc(db, "tutoring_assignments", assignment.id), {
+      reportStatus: fd.get("reportStatus"),
+      descriptiveReportText: fd.get("descriptiveReportText").toString().slice(0, 10000),
+      lateThresholdCount: parseInt(fd.get("lateThresholdCount"), 10) || 3,
+      lateThresholdWeeks: parseInt(fd.get("lateThresholdWeeks"), 10) || 2,
+      noShowThresholdCount: parseInt(fd.get("noShowThresholdCount"), 10) || 2,
+      noShowThresholdWeeks: parseInt(fd.get("noShowThresholdWeeks"), 10) || 4,
+      agingWeeks: Math.min(16, Math.max(1, parseInt(fd.get("agingWeeks"), 10) || 7)),
+      updatedAt: serverTimestamp()
+    });
+    toast("Report & thresholds saved");
+  });
+}

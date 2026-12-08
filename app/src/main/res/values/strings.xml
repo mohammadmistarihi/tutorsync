@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">TutorSync</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="app_tagline">Evidence-driven private tutoring &amp; synchronized session clarity</string>
+    <string name="sync_banner_offline">Offline · changes queued locally</string>
+    <string name="sync_banner_online">Synced with Web &amp; Cloud</string>
+    <string name="waiting_for_session_details">Waiting for session details from teacher</string>
+    <string name="alarm_channel_name">Session Alarms</string>
+    <string name="alarm_channel_desc">Full-screen session reminders that ring even offline</string>
+    <string name="alarm_dismiss">Dismiss &amp; Ready</string>
+    <string name="alarm_snooze">Snooze 5 min</string>
+</resources>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Open scholarly book base in warm ivory within 66dp safe zone -->
+    <path
+        android:fillColor="#FAF8F4"
+        android:pathData="M28,38 C28,35.8 29.8,34 32,34 L52,37 L52,72 L32,69 C29.8,68.6 28,66.8 28,64.6 Z" />
+    <path
+        android:fillColor="#EFECE4"
+        android:pathData="M80,38 C80,35.8 78.2,34 76,34 L56,37 L56,72 L76,69 C78.2,68.6 80,66.8 80,64.6 Z" />
+    <!-- Center spine accent -->
+    <path
+        android:fillColor="#D96B43"
+        android:pathData="M52.5,35.5 L55.5,35.5 L55.5,73.5 L52.5,73.5 Z" />
+    <!-- Sync/alarm pulse badge top right of book -->
+    <path
+        android:fillColor="#D96B43"
+        android:pathData="M67,29 A9,9 0 1,1 66.99,29 Z" />
+    <path
+        android:fillColor="#FAF8F4"
+        android:pathData="M66,33 L68,33 L68,37.5 L71.2,39.4 L70.2,41.1 L66,38.6 Z" />
+</vector>

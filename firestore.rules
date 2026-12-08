@@ -1,0 +1,721 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidOptStr(data, key, maxLen) {
+      return !((key) in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidStr(data, key, minLen, maxLen) {
+      return (key in data) && data[key] is string && data[key].size() >= minLen && data[key].size() <= maxLen;
+    }
+
+    function isValidMemberList(data) {
+      return ('memberUids' in data) &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 3 &&
+             (data.memberUids[0] is string);
+    }
+
+    function isValidStrList(data, key, maxLen) {
+      return (key in data) &&
+             data[key] is list &&
+             data[key].size() <= maxLen &&
+             (data[key].size() == 0 || data[key][0] is string);
+    }
+
+    function isAssignmentMemberData(data) {
+      return isSignedIn() && (request.auth.uid in data.memberUids);
+    }
+
+    function parentAssignment(assignmentId) {
+      return get(/databases/$(database)/documents/tutoring_assignments/$(assignmentId)).data;
+    }
+
+    function isParentTeacher(assignmentId) {
+      return exists(/databases/$(database)/documents/tutoring_assignments/$(assignmentId)) &&
+             parentAssignment(assignmentId).teacherUid == request.auth.uid;
+    }
+
+    function isParentStudent(assignmentId) {
+      return exists(/databases/$(database)/documents/tutoring_assignments/$(assignmentId)) &&
+             parentAssignment(assignmentId).studentUid == request.auth.uid;
+    }
+
+    function isParentMember(assignmentId) {
+      return exists(/databases/$(database)/documents/tutoring_assignments/$(assignmentId)) &&
+             (request.auth.uid in parentAssignment(assignmentId).memberUids);
+    }
+
+    // --- ENTITY VALIDATORS ---
+
+    function isValidAssignment(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             ('studentUid' in data) && data.studentUid is string && data.studentUid.size() <= 128 &&
+             ('supervisorUid' in data) && data.supervisorUid is string && data.supervisorUid.size() <= 128 &&
+             isValidMemberList(data) &&
+             isValidStr(data, 'title', 1, 120) &&
+             isValidOptStr(data, 'teacherName', 80) &&
+             isValidOptStr(data, 'studentName', 80) &&
+             isValidOptStr(data, 'supervisorName', 80) &&
+             ('mode' in data) && data.mode in ['teacher_student', 'solo', 'parent'] &&
+             ('status' in data) && data.status in ['active', 'paused', 'archived'] &&
+             isValidStr(data, 'startDate', 8, 20) &&
+             isValidOptStr(data, 'studentInviteCode', 32) &&
+             isValidOptStr(data, 'supervisorInviteCode', 32) &&
+             (!('lateThresholdCount' in data) || (data.lateThresholdCount is int && data.lateThresholdCount >= 1 && data.lateThresholdCount <= 20)) &&
+             (!('lateThresholdWeeks' in data) || (data.lateThresholdWeeks is int && data.lateThresholdWeeks >= 1 && data.lateThresholdWeeks <= 16)) &&
+             (!('noShowThresholdCount' in data) || (data.noShowThresholdCount is int && data.noShowThresholdCount >= 1 && data.noShowThresholdCount <= 20)) &&
+             (!('noShowThresholdWeeks' in data) || (data.noShowThresholdWeeks is int && data.noShowThresholdWeeks >= 1 && data.noShowThresholdWeeks <= 16)) &&
+             (!('agingWeeks' in data) || (data.agingWeeks is int && data.agingWeeks >= 1 && data.agingWeeks <= 16)) &&
+             (!('reportStatus' in data) || data.reportStatus in ['not_started', 'draft', 'ready', 'submitted']) &&
+             isValidOptStr(data, 'descriptiveReportText', 10000);
+    }
+
+    function isValidInvite(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'assignmentId', 1, 128) &&
+             ('role' in data) && data.role in ['student', 'supervisor'] &&
+             isValidStr(data, 'assignmentTitle', 1, 120) &&
+             isValidStr(data, 'teacherName', 1, 80) &&
+             isValidStr(data, 'createdByUid', 1, 128);
+    }
+
+    function isValidCourse(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'title', 1, 120) &&
+             isValidStr(data, 'code', 1, 32) &&
+             isValidOptStr(data, 'instructor', 100) &&
+             isValidStr(data, 'semester', 1, 60) &&
+             isValidOptStr(data, 'schedule', 120) &&
+             (!('targetGrade' in data) || (data.targetGrade is number && data.targetGrade >= 0 && data.targetGrade <= 100)) &&
+             isValidOptStr(data, 'driveRootUrl', 500) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    function isValidTopic(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'courseId', 1, 128) &&
+             isValidStr(data, 'title', 1, 160) &&
+             ('chapterOrder' in data) && data.chapterOrder is int && data.chapterOrder >= 0 && data.chapterOrder <= 500 &&
+             ('examinable' in data) && data.examinable is bool &&
+             ('covered' in data) && data.covered is bool &&
+             ('latestUnderstanding' in data) && data.latestUnderstanding in ['unrated', 'understood', 'partial', 'unclear'] &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    function isValidAssessment(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'courseId', 1, 128) &&
+             isValidStr(data, 'title', 1, 140) &&
+             ('type' in data) && data.type in ['quiz', 'midterm', 'final', 'assignment', 'project'] &&
+             isValidStr(data, 'date', 8, 20) &&
+             ('weight' in data) && data.weight is number && data.weight >= 0 && data.weight <= 100 &&
+             isValidStrList(data, 'coveredTopicIds', 50) &&
+             (!('score' in data) || (data.score is number && data.score >= 0 && data.score <= 1000)) &&
+             ('maxScore' in data) && data.maxScore is number && data.maxScore > 0 && data.maxScore <= 1000 &&
+             isValidOptStr(data, 'submittedWorkUrl', 500) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    function isValidWeeklyPlan(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'weekStart', 8, 20) &&
+             isValidStr(data, 'title', 1, 120) &&
+             ('publishState' in data) && data.publishState in ['draft', 'published'] &&
+             (!('publishedAt' in data) || isValidTimestamp(data.publishedAt)) &&
+             ('version' in data) && data.version is int && data.version >= 1 && data.version <= 10000 &&
+             isValidStrList(data, 'versionHistory', 30) &&
+             isValidOptStr(data, 'changeSummary', 300) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    function isValidPlannedSession(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'planId', 1, 128) &&
+             isValidStr(data, 'date', 8, 20) &&
+             isValidStr(data, 'startTime', 4, 10) &&
+             ('durationMinutes' in data) && data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 600 &&
+             isValidStrList(data, 'courseIds', 10) &&
+             isValidStrList(data, 'topicIds', 30) &&
+             ('sessionType' in data) && data.sessionType in ['regular', 'special_project', 'exam_revision'] &&
+             ('status' in data) && data.status in ['planned', 'in_progress', 'waiting_details', 'completed', 'cancelled'] &&
+             ('alarmEnabled' in data) && data.alarmEnabled is bool &&
+             ('alarmLeadMinutes' in data) && data.alarmLeadMinutes is int && data.alarmLeadMinutes >= 0 && data.alarmLeadMinutes <= 180 &&
+             isValidOptStr(data, 'notes', 500) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    function isValidSessionRecord(data) {
+      return !('id' in data) &&
+             isValidOptStr(data, 'plannedSessionId', 128) &&
+             isValidStr(data, 'date', 8, 20) &&
+             ('actualStartTimeMs' in data) && data.actualStartTimeMs is int && data.actualStartTimeMs > 0 &&
+             ('actualEndTimeMs' in data) && data.actualEndTimeMs is int && data.actualEndTimeMs >= 0 &&
+             ('punctualityFlag' in data) && data.punctualityFlag in ['on_time', 'late', 'teacher_delay'] &&
+             ('lateMinutes' in data) && data.lateMinutes is int && data.lateMinutes >= 0 && data.lateMinutes <= 300 &&
+             isValidStrList(data, 'courseIds', 10) &&
+             isValidStrList(data, 'topicIds', 30) &&
+             ('methodUsed' in data) && data.methodUsed in ['quiz', 'practice_problems', 'review_of_material', 'new_material', 'exam_preparation', 'project_work'] &&
+             ('detailState' in data) && data.detailState in ['in_progress', 'waiting_details', 'completed'] &&
+             ('studentFeedbackSubmitted' in data) && data.studentFeedbackSubmitted is bool &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    function isValidComprehensionEntry(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'sessionRecordId', 1, 128) &&
+             isValidStr(data, 'courseId', 1, 128) &&
+             isValidStr(data, 'topicId', 1, 128) &&
+             isValidStr(data, 'topicTitle', 1, 160) &&
+             ('understanding' in data) && data.understanding in ['understood', 'partial', 'unclear'] &&
+             ('flaggedIssue' in data) && data.flaggedIssue in ['none', 'needs_examples', 'needs_review', 'prereq_gap', 'pacing_fast'] &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidStr(data, 'studentUid', 1, 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    // Behavior notes: strictly Teacher + Student in memberUids (NEVER Supervisor)
+    function isValidSessionNote(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'sessionRecordId', 1, 128) &&
+             ('noteType' in data) && data.noteType in ['positive', 'concern'] &&
+             ('category' in data) && data.category in [
+               'came_prepared', 'strong_engagement', 'completed_assigned_work', 'good_progress_difficult_topic',
+               'phone_use', 'difficulty_maintaining_focus', 'left_early', 'arrived_15_plus_late', 'declined_under_24h'
+             ] &&
+             isValidOptStr(data, 'comment', 280) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             ('studentUid' in data) && data.studentUid is string && data.studentUid.size() <= 128 &&
+             isValidMemberList(data) &&
+             data.memberUids.hasOnly([data.teacherUid, data.studentUid]);
+    }
+
+    // Incidents: strictly Teacher + Student in memberUids (Supervisor only via Escalation)
+    function isValidIncident(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'sessionRecordId', 1, 128) &&
+             ('category' in data) && data.category in ['late_15_plus', 'unexplained_absence', 'no_show_30_plus', 'declined_under_24h'] &&
+             ('studentReason' in data) && data.studentReason in ['pending', 'traffic', 'class_ran_over', 'family_obligation', 'illness', 'forgot', 'other'] &&
+             ('voided' in data) && data.voided is bool &&
+             ('occurredAtMs' in data) && data.occurredAtMs is int && data.occurredAtMs > 0 &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             ('studentUid' in data) && data.studentUid is string && data.studentUid.size() <= 128 &&
+             isValidMemberList(data) &&
+             data.memberUids.hasOnly([data.teacherUid, data.studentUid]);
+    }
+
+    // Check-ins: Teacher + Supervisor in memberUids
+    function isValidCheckIn(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'note', 1, 400) &&
+             isValidStrList(data, 'relatedIncidentIds', 20) &&
+             ('occurredAtMs' in data) && data.occurredAtMs is int && data.occurredAtMs > 0 &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data) &&
+             data.memberUids.hasOnly([data.teacherUid, data.supervisorUid]);
+    }
+
+    // Escalations: strictly Teacher + Supervisor in memberUids (Student never reads unless solo)
+    function isValidEscalation(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'title', 1, 160) &&
+             isValidStr(data, 'summary', 1, 2000) &&
+             isValidStrList(data, 'evidenceItems', 50) &&
+             isValidOptStr(data, 'checkInSummary', 400) &&
+             ('status' in data) && data.status in ['open', 'acknowledged', 'resolved'] &&
+             isValidOptStr(data, 'supervisorResponse', 1000) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             ('supervisorUid' in data) && data.supervisorUid is string && data.supervisorUid.size() <= 128 &&
+             isValidMemberList(data) &&
+             data.memberUids.hasOnly([data.teacherUid, data.supervisorUid]);
+    }
+
+    function isValidRescheduleRequest(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'plannedSessionId', 1, 128) &&
+             ('requesterRole' in data) && data.requesterRole in ['teacher', 'student'] &&
+             isValidStr(data, 'requesterUid', 1, 128) &&
+             isValidStr(data, 'originalSlot', 1, 120) &&
+             isValidStr(data, 'proposedDate', 8, 20) &&
+             isValidStr(data, 'proposedTime', 4, 10) &&
+             isValidStr(data, 'reason', 1, 300) &&
+             ('state' in data) && data.state in ['requested', 'approved', 'declined', 'counter_proposed'] &&
+             isValidOptStr(data, 'counterDate', 20) &&
+             isValidOptStr(data, 'counterTime', 10) &&
+             isValidOptStr(data, 'responseNote', 300) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidStr(data, 'studentUid', 1, 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    function isValidMaterial(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'title', 1, 160) &&
+             isValidStr(data, 'driveUrl', 1, 600) &&
+             ('folderType' in data) && data.folderType in ['syllabus', 'teaching_material', 'assessments_given', 'assessments_submitted'] &&
+             isValidStr(data, 'courseId', 1, 128) &&
+             isValidOptStr(data, 'topicId', 128) &&
+             isValidOptStr(data, 'planId', 128) &&
+             isValidOptStr(data, 'plannedSessionId', 128) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    // Confidential teaching feedback: strictly Student + Supervisor in memberUids (NEVER Teacher)
+    function isValidTeachingFeedback(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'sessionRecordId', 1, 128) &&
+             isValidStr(data, 'monthKey', 7, 7) &&
+             ('paceRating' in data) && data.paceRating is int && data.paceRating >= 1 && data.paceRating <= 5 &&
+             ('clarityRating' in data) && data.clarityRating is int && data.clarityRating >= 1 && data.clarityRating <= 5 &&
+             ('methodRating' in data) && data.methodRating is int && data.methodRating >= 1 && data.methodRating <= 5 &&
+             ('deliveryRating' in data) && data.deliveryRating is int && data.deliveryRating >= 1 && data.deliveryRating <= 5 &&
+             isValidOptStr(data, 'comment', 500) &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidStr(data, 'studentUid', 1, 128) &&
+             ('supervisorUid' in data) && data.supervisorUid is string && data.supervisorUid.size() <= 128 &&
+             isValidMemberList(data) &&
+             data.memberUids.hasOnly([data.studentUid, data.supervisorUid]);
+    }
+
+    function isValidTeachingFeedbackMonthly(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'monthKey', 7, 7) &&
+             ('responseCount' in data) && data.responseCount is int && data.responseCount >= 0 && data.responseCount <= 500 &&
+             ('paceSum' in data) && data.paceSum is int && data.paceSum >= 0 &&
+             ('claritySum' in data) && data.claritySum is int && data.claritySum >= 0 &&
+             ('methodSum' in data) && data.methodSum is int && data.methodSum >= 0 &&
+             ('deliverySum' in data) && data.deliverySum is int && data.deliverySum >= 0 &&
+             isValidStr(data, 'teacherUid', 1, 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    function isValidStudyLog(data) {
+      return !('id' in data) &&
+             isValidStr(data, 'date', 8, 20) &&
+             isValidStr(data, 'courseId', 1, 128) &&
+             isValidStr(data, 'courseTitle', 1, 120) &&
+             ('minutes' in data) && data.minutes is int && data.minutes >= 1 && data.minutes <= 720 &&
+             isValidStr(data, 'userId', 1, 128) &&
+             isValidOptStr(data, 'teacherUid', 128) &&
+             isValidOptStr(data, 'studentUid', 128) &&
+             isValidOptStr(data, 'supervisorUid', 128) &&
+             isValidMemberList(data);
+    }
+
+    // --- INVITE CODES (Get-only by exact code, no listing) ---
+    match /assignment_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().keys().hasAll(['assignmentId', 'role', 'assignmentTitle', 'teacherName', 'createdByUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['assignmentId', 'role', 'assignmentTitle', 'teacherName', 'createdByUid', 'createdAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidInvite(incoming());
+      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().createdByUid == request.auth.uid;
+    }
+
+    // --- TUTORING ASSIGNMENTS ---
+    match /tutoring_assignments/{assignmentId} {
+      allow list: if isAssignmentMemberData(existing());
+      allow get: if isValidId(assignmentId) && isAssignmentMemberData(existing());
+
+      allow create: if isSignedIn() &&
+                       isValidId(assignmentId) &&
+                       incoming().teacherUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['teacherUid', 'studentUid', 'supervisorUid', 'memberUids', 'title', 'mode', 'status', 'startDate', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'teacherUid', 'studentUid', 'supervisorUid', 'memberUids', 'title',
+                         'teacherName', 'studentName', 'supervisorName', 'mode', 'status', 'startDate',
+                         'studentInviteCode', 'supervisorInviteCode', 'lateThresholdCount', 'lateThresholdWeeks',
+                         'noShowThresholdCount', 'noShowThresholdWeeks', 'agingWeeks', 'reportStatus',
+                         'descriptiveReportText', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidAssignment(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(assignmentId) &&
+                       isValidAssignment(incoming()) &&
+                       incoming().teacherUid == existing().teacherUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) && (
+                         (existing().teacherUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'studentUid', 'supervisorUid', 'memberUids', 'title', 'teacherName',
+                            'studentName', 'supervisorName', 'mode', 'status', 'startDate',
+                            'studentInviteCode', 'supervisorInviteCode', 'lateThresholdCount', 'lateThresholdWeeks',
+                            'noShowThresholdCount', 'noShowThresholdWeeks', 'agingWeeks', 'reportStatus',
+                            'descriptiveReportText', 'updatedAt'
+                          ])) ||
+                         (existing().studentUid == '' &&
+                          incoming().studentUid == request.auth.uid &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['studentUid', 'studentName', 'memberUids', 'updatedAt'])) ||
+                         (existing().supervisorUid == '' &&
+                          incoming().supervisorUid == request.auth.uid &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['supervisorUid', 'supervisorName', 'memberUids', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(assignmentId) && existing().teacherUid == request.auth.uid;
+
+      // --- COURSES ---
+      match /courses/{courseId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(courseId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(courseId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidCourse(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(courseId) &&
+                         existing().teacherUid == request.auth.uid &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidCourse(incoming());
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(courseId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- TOPICS ---
+      match /topics/{topicId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(topicId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(topicId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidTopic(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(topicId) &&
+                         isValidTopic(incoming()) &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) && (
+                           existing().teacherUid == request.auth.uid ||
+                           (existing().studentUid == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['latestUnderstanding', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(topicId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- ASSESSMENTS ---
+      match /assessments/{assessmentId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(assessmentId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(assessmentId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidAssessment(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(assessmentId) &&
+                         existing().teacherUid == request.auth.uid &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidAssessment(incoming());
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(assessmentId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- WEEKLY PLANS ---
+      match /weekly_plans/{planId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(planId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(planId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidWeeklyPlan(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(planId) &&
+                         existing().teacherUid == request.auth.uid &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidWeeklyPlan(incoming());
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(planId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- PLANNED SESSIONS ---
+      match /planned_sessions/{sessionId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(sessionId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(sessionId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidPlannedSession(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(sessionId) &&
+                         isValidPlannedSession(incoming()) &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) && (
+                           existing().teacherUid == request.auth.uid ||
+                           (existing().studentUid == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['alarmEnabled', 'alarmLeadMinutes', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(sessionId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- SESSION RECORDS ---
+      match /session_records/{recordId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(recordId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(recordId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidSessionRecord(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(recordId) &&
+                         isValidSessionRecord(incoming()) &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) && (
+                           existing().teacherUid == request.auth.uid ||
+                           (existing().studentUid == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['studentFeedbackSubmitted', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(recordId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- COMPREHENSION ENTRIES ---
+      match /comprehension_entries/{entryId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(entryId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(entryId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidComprehensionEntry(incoming()) &&
+                         (incoming().studentUid == request.auth.uid || incoming().teacherUid == request.auth.uid) &&
+                         isParentMember(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(entryId) &&
+                         existing().teacherUid == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['studentUid', 'supervisorUid', 'memberUids']) &&
+                         isValidComprehensionEntry(incoming());
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(entryId) &&
+                         (existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+      }
+
+      // --- SESSION NOTES (BEHAVIOR NOTES — Teacher + Student ONLY, NEVER Supervisor!) ---
+      match /session_notes/{noteId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(noteId) &&
+                      (existing().teacherUid == request.auth.uid || existing().studentUid == request.auth.uid);
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(noteId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidSessionNote(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(noteId) &&
+                         existing().teacherUid == request.auth.uid &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidSessionNote(incoming());
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(noteId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- INCIDENTS (Teacher + Student own record; Supervisor ONLY via Escalation!) ---
+      match /incidents/{incidentId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(incidentId) &&
+                      (existing().teacherUid == request.auth.uid || existing().studentUid == request.auth.uid);
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(incidentId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidIncident(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(incidentId) &&
+                         isValidIncident(incoming()) &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) && (
+                           existing().teacherUid == request.auth.uid ||
+                           (existing().studentUid == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['studentReason', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(incidentId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- CHECK-INS (Teacher + Supervisor) ---
+      match /check_ins/{checkInId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(checkInId) &&
+                      (existing().teacherUid == request.auth.uid || existing().supervisorUid == request.auth.uid);
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(checkInId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidCheckIn(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(checkInId) &&
+                         existing().teacherUid == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['supervisorUid', 'memberUids']) &&
+                         isValidCheckIn(incoming());
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(checkInId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- ESCALATIONS (Teacher + Supervisor ONLY) ---
+      match /escalations/{escalationId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(escalationId) &&
+                      (existing().teacherUid == request.auth.uid || existing().supervisorUid == request.auth.uid);
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(escalationId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidEscalation(incoming()) &&
+                         incoming().teacherUid == request.auth.uid &&
+                         isParentTeacher(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(escalationId) &&
+                         isValidEscalation(incoming()) &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) && (
+                           existing().teacherUid == request.auth.uid ||
+                           (existing().supervisorUid == request.auth.uid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'supervisorResponse', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(escalationId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- RESCHEDULE REQUESTS ---
+      match /reschedule_requests/{requestId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(requestId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(requestId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidRescheduleRequest(incoming()) &&
+                         incoming().requesterUid == request.auth.uid &&
+                         (incoming().teacherUid == request.auth.uid || incoming().studentUid == request.auth.uid) &&
+                         incoming().state == 'requested' &&
+                         isParentMember(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(requestId) &&
+                         isValidRescheduleRequest(incoming()) &&
+                         incoming().requesterUid == existing().requesterUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) && (
+                           existing().teacherUid == request.auth.uid ||
+                           existing().studentUid == request.auth.uid
+                         );
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(requestId) &&
+                         (existing().teacherUid == request.auth.uid || existing().requesterUid == request.auth.uid);
+      }
+
+      // --- MATERIALS ---
+      match /materials/{materialId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(materialId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(materialId) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidMaterial(incoming()) &&
+                         (incoming().teacherUid == request.auth.uid ||
+                          (incoming().studentUid == request.auth.uid && incoming().folderType == 'assessments_submitted')) &&
+                         isParentMember(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(materialId) &&
+                         existing().teacherUid == request.auth.uid &&
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidMaterial(incoming());
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(materialId) && existing().teacherUid == request.auth.uid;
+      }
+
+      // --- TEACHING FEEDBACK (Confidential: Student + Supervisor ONLY!) ---
+      match /teaching_feedback/{feedbackId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) &&
+                      (existing().studentUid == request.auth.uid || existing().supervisorUid == request.auth.uid);
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTeachingFeedback(incoming()) &&
+                         incoming().studentUid == request.auth.uid &&
+                         isParentStudent(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) &&
+                         existing().teacherUid == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['supervisorUid', 'memberUids']) &&
+                         isValidTeachingFeedback(incoming());
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) && existing().studentUid == request.auth.uid;
+      }
+
+      // --- TEACHING FEEDBACK MONTHLY AGGREGATES (No per-session attribution) ---
+      match /teaching_feedback_monthly/{monthKey} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(monthKey) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(monthKey) &&
+                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isValidTeachingFeedbackMonthly(incoming()) &&
+                         (incoming().studentUid == request.auth.uid || incoming().teacherUid == request.auth.uid) &&
+                         isParentMember(assignmentId);
+        allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(monthKey) &&
+                         isValidTeachingFeedbackMonthly(incoming()) &&
+                         incoming().monthKey == existing().monthKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         (existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+      }
+
+      // --- STUDY LOGS (Solo mode daily check-in) ---
+      match /study_logs/{logId} {
+        allow list: if isAssignmentMemberData(existing());
+        allow get: if isValidId(assignmentId) && isValidId(logId) && isAssignmentMemberData(existing());
+        allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(logId) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidStudyLog(incoming()) &&
+                         incoming().userId == request.auth.uid &&
+                         isParentMember(assignmentId);
+        allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(logId) && existing().userId == request.auth.uid;
+      }
+    }
+  }
+}
