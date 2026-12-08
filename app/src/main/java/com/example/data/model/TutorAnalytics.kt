@@ -1,5 +1,8 @@
 package com.example.data.model
 
+import java.text.ParseException
+import java.text.SimpleDateFormat
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -119,43 +122,74 @@ object TutorAnalytics {
 
         val activeIncidents = incidents.filter { !it.voided }
         val onTimeRate = records.count { it.punctualityFlag == "on_time" }.toDouble() / records.size.toDouble()
-        val avgPct = scored.map { ((it.score ?: 0.0) / it.maxScore) * 100.0 }.average()
+        val onTimeText = "${(onTimeRate * 100).roundToInt()}% of sessions on time"
 
-        // Group assessments by whether an active incident occurred within 14 days prior
-        val withRecentIncident = mutableListOf<Double>()
-        val withoutRecentIncident = mutableListOf<Double>()
+        if (activeIncidents.isEmpty()) {
+            return CorrelationSummary(
+                sampleCount = scored.size,
+                verdict = "No incidents logged, so nothing to compare",
+                detail = "There are no active incidents, so grades cannot be compared with and without them ($onTimeText)."
+            )
+        }
+
+        // Sort each graded assessment by its OWN date: did any active incident
+        // happen in the 14 days before it?
+        val windowMs = 14L * 24 * 60 * 60 * 1000
+        val afterIncidents = mutableListOf<Double>()
+        val clean = mutableListOf<Double>()
+        var undated = 0
         for (a in scored) {
+            val testStartMs = localDateToMs(a.date)
+            if (testStartMs == null) {
+                undated++
+                continue
+            }
             val pct = ((a.score ?: 0.0) / a.maxScore) * 100.0
-            val hasIncident = activeIncidents.isNotEmpty() && records.any { it.punctualityFlag == "late" }
-            if (hasIncident && activeIncidents.size >= 2) {
-                withRecentIncident.add(pct)
+            val incidentsBefore = activeIncidents.count {
+                it.occurredAtMs >= testStartMs - windowMs && it.occurredAtMs < testStartMs
+            }
+            if (incidentsBefore > 0) {
+                afterIncidents.add(pct)
             } else {
-                withoutRecentIncident.add(pct)
+                clean.add(pct)
             }
         }
 
-        val spread = if (withRecentIncident.isNotEmpty() && withoutRecentIncident.isNotEmpty()) {
-            abs(withoutRecentIncident.average() - withRecentIncident.average())
-        } else {
-            0.0
+        val undatedText = if (undated > 0) " $undated graded assessment(s) have no date and were left out." else ""
+        val minPerGroup = 2
+        if (afterIncidents.size < minPerGroup || clean.size < minPerGroup) {
+            return CorrelationSummary(
+                sampleCount = afterIncidents.size + clean.size,
+                verdict = "Not enough data to tell yet",
+                detail = "${clean.size} graded assessment(s) with no incidents in the 2 weeks before, ${afterIncidents.size} after incidents; need at least $minPerGroup of each to compare.$undatedText"
+            )
         }
 
-        return when {
-            activeIncidents.isEmpty() -> CorrelationSummary(
-                sampleCount = scored.size,
-                verdict = "No attendance-drop signal (${(onTimeRate * 100).roundToInt()}% on-time)",
-                detail = "Average grade is ${avgPct.roundToInt()}% with zero active attendance incidents; scores track topic preparation rather than punctuality."
-            )
-            spread < 5.0 -> CorrelationSummary(
-                sampleCount = scored.size,
-                verdict = "Attendance does NOT predict grade drop here",
-                detail = "Honest check: despite ${activeIncidents.size} logged incident(s), assessment average remains ${avgPct.roundToInt()}% (${(onTimeRate * 100).roundToInt()}% on-time). Focus intervention on comprehension gaps rather than attendance."
-            )
-            else -> CorrelationSummary(
-                sampleCount = scored.size,
-                verdict = "Moderate link observed (${spread.roundToInt()} pt gap)",
-                detail = "Assessments during periods with repeated incidents averaged ${spread.roundToInt()} points lower than clean periods (${avgPct.roundToInt()}% overall)."
-            )
+        val cleanAvg = clean.average()
+        val afterAvg = afterIncidents.average()
+        val gap = abs(cleanAvg - afterAvg).roundToInt()
+        val total = afterIncidents.size + clean.size
+        val comparison = "Averaged ${afterAvg.roundToInt()}% after incidents (${afterIncidents.size} assessments) vs ${cleanAvg.roundToInt()}% with none in the 2 weeks before (${clean.size} assessments); $onTimeText."
+        val caution = " Based on $total assessments — a small sample; treat as a hint, not proof.$undatedText"
+
+        val verdict = when {
+            gap < 5 -> "No clear link between attendance and grades"
+            afterAvg < cleanAvg -> "Grades were $gap points lower after incidents"
+            else -> "Grades were $gap points higher after incidents"
+        }
+        return CorrelationSummary(sampleCount = total, verdict = verdict, detail = comparison + caution)
+    }
+
+    // Turns a "yyyy-MM-dd" date into the start of that day in the device's own
+    // timezone (not UTC). Returns null if the date is missing or malformed.
+    private fun localDateToMs(dateStr: String): Long? {
+        if (!Regex("""\d{4}-\d{2}-\d{2}""").matches(dateStr)) return null
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        format.isLenient = false
+        return try {
+            format.parse(dateStr)?.time
+        } catch (e: ParseException) {
+            null
         }
     }
 

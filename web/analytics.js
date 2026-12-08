@@ -124,42 +124,74 @@ export function computeHonestCorrelation(assessments, records, incidents) {
   }
   const activeIncidents = incidents.filter((i) => !i.voided);
   const onTimeRate = records.filter((r) => r.punctualityFlag === "on_time").length / records.length;
-  const avgPct = scored.reduce((s, a) => s + (a.score / a.maxScore) * 100, 0) / scored.length;
-
-  const withInc = [];
-  const withoutInc = [];
-  for (const a of scored) {
-    const pct = (a.score / a.maxScore) * 100;
-    if (activeIncidents.length >= 2 && records.some((r) => r.punctualityFlag === "late")) {
-      withInc.push(pct);
-    } else {
-      withoutInc.push(pct);
-    }
-  }
-  const spread =
-    withInc.length > 0 && withoutInc.length > 0
-      ? Math.abs(withoutInc.reduce((a, b) => a + b, 0) / withoutInc.length - withInc.reduce((a, b) => a + b, 0) / withInc.length)
-      : 0;
+  const onTimeText = `${Math.round(onTimeRate * 100)}% of sessions on time`;
 
   if (activeIncidents.length === 0) {
     return {
       sampleCount: scored.length,
-      verdict: `No attendance-drop signal (${Math.round(onTimeRate * 100)}% on-time)`,
-      detail: `Average grade is ${Math.round(avgPct)}% with zero active attendance incidents; scores track topic preparation rather than punctuality.`
+      verdict: "No incidents logged, so nothing to compare",
+      detail: `There are no active incidents, so grades cannot be compared with and without them (${onTimeText}).`
     };
   }
-  if (spread < 5) {
+
+  // Sort each graded assessment by its OWN date: did any active incident
+  // happen in the 14 days before it?
+  const WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+  const afterIncidents = [];
+  const clean = [];
+  let undated = 0;
+  for (const a of scored) {
+    const testStartMs = localDateToMs(a.date);
+    if (testStartMs === null) {
+      undated++;
+      continue;
+    }
+    const pct = (a.score / a.maxScore) * 100;
+    const incidentsBefore = activeIncidents.filter(
+      (i) => (i.occurredAtMs || 0) >= testStartMs - WINDOW_MS && (i.occurredAtMs || 0) < testStartMs
+    ).length;
+    if (incidentsBefore > 0) {
+      afterIncidents.push(pct);
+    } else {
+      clean.push(pct);
+    }
+  }
+
+  const undatedText = undated > 0 ? ` ${undated} graded assessment(s) have no date and were left out.` : "";
+  const MIN_PER_GROUP = 2;
+  if (afterIncidents.length < MIN_PER_GROUP || clean.length < MIN_PER_GROUP) {
     return {
-      sampleCount: scored.length,
-      verdict: "Attendance does NOT predict grade drop here",
-      detail: `Honest check: despite ${activeIncidents.length} active incident(s), assessment average remains ${Math.round(avgPct)}% (${Math.round(onTimeRate * 100)}% on-time). Focus on comprehension gaps rather than attendance.`
+      sampleCount: afterIncidents.length + clean.length,
+      verdict: "Not enough data to tell yet",
+      detail: `${clean.length} graded assessment(s) with no incidents in the 2 weeks before, ${afterIncidents.length} after incidents; need at least ${MIN_PER_GROUP} of each to compare.${undatedText}`
     };
   }
-  return {
-    sampleCount: scored.length,
-    verdict: `Moderate link observed (${Math.round(spread)} pt gap)`,
-    detail: `Assessments during periods with repeated incidents averaged ${Math.round(spread)} points lower (${Math.round(avgPct)}% overall).`
-  };
+
+  const average = (list) => list.reduce((s, x) => s + x, 0) / list.length;
+  const cleanAvg = average(clean);
+  const afterAvg = average(afterIncidents);
+  const gap = Math.round(Math.abs(cleanAvg - afterAvg));
+  const total = afterIncidents.length + clean.length;
+  const comparison = `Averaged ${Math.round(afterAvg)}% after incidents (${afterIncidents.length} assessments) vs ${Math.round(cleanAvg)}% with none in the 2 weeks before (${clean.length} assessments); ${onTimeText}.`;
+  const caution = ` Based on ${total} assessments — a small sample; treat as a hint, not proof.${undatedText}`;
+
+  let verdict;
+  if (gap < 5) {
+    verdict = "No clear link between attendance and grades";
+  } else if (afterAvg < cleanAvg) {
+    verdict = `Grades were ${gap} points lower after incidents`;
+  } else {
+    verdict = `Grades were ${gap} points higher after incidents`;
+  }
+  return { sampleCount: total, verdict, detail: comparison + caution };
+}
+
+// Turns a "YYYY-MM-DD" date into the start of that day in the device's own
+// timezone (not UTC). Returns null if the date is missing or malformed.
+function localDateToMs(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || "");
+  if (!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
 }
 
 export function countRecentLates(records, weeksWindow = 3) {
