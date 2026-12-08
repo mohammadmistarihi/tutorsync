@@ -44,6 +44,11 @@ object TutorAnalytics {
             // Exam readiness: examinable topics covered, weighted by student confidence
             val examinable = courseTopics.filter { it.examinable }
             val coveredExaminable = examinable.filter { it.covered }
+            // Covered topics the student has not rated yet, shown on screen so missing
+            // feedback is visible rather than hidden inside the readiness number.
+            val unratedCoveredCount = coveredExaminable.count {
+                it.latestUnderstanding !in listOf("understood", "partial", "unclear")
+            }
             val readinessPercent = if (examinable.isEmpty()) {
                 0
             } else {
@@ -102,6 +107,7 @@ object TutorAnalytics {
                 examReadinessPercent = readinessPercent,
                 coveredExaminableCount = coveredExaminable.size,
                 totalExaminableCount = examinable.size,
+                unratedCoveredCount = unratedCoveredCount,
                 folderCompletenessCount = folderReadyCount,
                 unsubmittedAssessmentCount = unsubmittedCount,
                 comprehensionAlerts = alerts.distinct()
@@ -243,7 +249,8 @@ object TutorAnalytics {
             } else {
                 standings.forEach { s ->
                     val avgText = s.currentWeightedAverage?.let { "${it.roundToInt()}%" } ?: "Pending scores"
-                    appendLine("- ${s.course.code} (${s.course.title}): Standing $avgText | Exam Readiness ${s.examReadinessPercent}% (${s.coveredExaminableCount}/${s.totalExaminableCount} examinable topics) | Course File ${s.folderCompletenessCount}/4 folders")
+                    val unratedText = if (s.unratedCoveredCount > 0) ", ${s.unratedCoveredCount} covered unrated" else ""
+                    appendLine("- ${s.course.code} (${s.course.title}): Standing $avgText | Exam Readiness ${s.examReadinessPercent}% (${s.coveredExaminableCount}/${s.totalExaminableCount} examinable topics$unratedText) | Course File ${s.folderCompletenessCount}/4 folders")
                 }
             }
             appendLine()

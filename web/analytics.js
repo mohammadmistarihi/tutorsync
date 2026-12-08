@@ -51,6 +51,11 @@ export function computeCourseStandings(courses, topics, assessments, materials, 
 
     const examinable = cTopics.filter((t) => t.examinable !== false);
     const coveredExaminable = examinable.filter((t) => !!t.covered);
+    // Covered topics the student has not rated yet, shown on screen so missing
+    // feedback is visible rather than hidden inside the readiness number.
+    const unratedCoveredCount = coveredExaminable.filter(
+      (t) => !["understood", "partial", "unclear"].includes(t.latestUnderstanding)
+    ).length;
     let examReadinessPercent = 0;
     if (examinable.length > 0) {
       const weighted = examinable.reduce((sum, t) => {
@@ -109,6 +114,7 @@ export function computeCourseStandings(courses, topics, assessments, materials, 
       examReadinessPercent,
       coveredExaminableCount: coveredExaminable.length,
       totalExaminableCount: examinable.length,
+      unratedCoveredCount,
       folderCompletenessCount,
       unsubmittedAssessmentCount,
       comprehensionAlerts: [...new Set(alerts)]
@@ -231,7 +237,7 @@ export function buildDescriptiveReportDraft(assignment, standings, records, note
     for (const s of standings) {
       const avg = s.currentWeightedAverage !== null ? `${Math.round(s.currentWeightedAverage)}%` : "Pending scores";
       lines.push(
-        `- ${s.course.code} (${s.course.title}): Standing ${avg} | Exam Readiness ${s.examReadinessPercent}% (${s.coveredExaminableCount}/${s.totalExaminableCount} examinable topics) | Course File ${s.folderCompletenessCount}/4 folders`
+        `- ${s.course.code} (${s.course.title}): Standing ${avg} | Exam Readiness ${s.examReadinessPercent}% (${s.coveredExaminableCount}/${s.totalExaminableCount} examinable topics${s.unratedCoveredCount > 0 ? `, ${s.unratedCoveredCount} covered unrated` : ""}) | Course File ${s.folderCompletenessCount}/4 folders`
       );
     }
   }

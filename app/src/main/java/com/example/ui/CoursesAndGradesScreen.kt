@@ -183,6 +183,22 @@ fun CoursesAndGradesScreen(
                         color = MaterialTheme.colorScheme.tertiary
                     )
 
+                    // Covered topics the student has not rated yet (same wording as the web portal)
+                    if (standing.unratedCoveredCount > 0) {
+                        val n = standing.unratedCoveredCount
+                        val covered = standing.coveredExaminableCount
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (bundle.activeRole == UserRole.STUDENT) {
+                                "⚠ $n covered ${if (n == 1) "topic" else "topics"} you haven't rated yet"
+                            } else {
+                                "⚠ $n of $covered covered ${if (covered == 1) "topic" else "topics"} not yet rated by the student"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Weighted Standing & Needed on Remaining

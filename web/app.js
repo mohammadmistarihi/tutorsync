@@ -78,6 +78,17 @@ function esc(str) {
     .replace(/'/g, "&#39;");
 }
 
+// Line shown under exam readiness when some covered topics have no rating yet.
+// Returns "" when every covered topic is rated.
+function unratedTopicsNote(s, forStudent = false) {
+  const n = s.unratedCoveredCount || 0;
+  if (n === 0) return "";
+  const text = forStudent
+    ? `${n} covered ${n === 1 ? "topic" : "topics"} you haven't rated yet`
+    : `${n} of ${s.coveredExaminableCount} covered ${s.coveredExaminableCount === 1 ? "topic" : "topics"} not yet rated by the student`;
+  return `<div class="muted" style="margin-top:4px;">⚠ ${esc(text)}</div>`;
+}
+
 function toast(message) {
   const root = document.getElementById("toast-root");
   if (!root) return;
@@ -1111,6 +1122,7 @@ function renderTeacherCoursesAndBulkGrades(assignment, standings) {
             <span class="pill primary">Readiness ${s.examReadinessPercent}%</span>
           </div>
           <div class="progress-bar"><div class="progress-fill" style="width:${s.examReadinessPercent}%;"></div></div>
+          ${unratedTopicsNote(s)}
           <div class="grid-2" style="margin-top:12px;">
             <div class="stat-box">
               <div class="stat-label">Current Standing</div>
@@ -1378,6 +1390,7 @@ function renderSupervisorAcademics(standings, correlation) {
             <h4>${esc(s.course.code)} · ${esc(s.course.title)}</h4>
             <div class="muted">Exam Readiness: ${s.examReadinessPercent}% (${s.coveredExaminableCount}/${s.totalExaminableCount} topics)</div>
             <div class="progress-bar"><div class="progress-fill" style="width:${s.examReadinessPercent}%;"></div></div>
+            ${unratedTopicsNote(s)}
             <div style="margin-top:10px;">Weighted Standing: <strong>${s.currentWeightedAverage !== null ? `${Math.round(s.currentWeightedAverage)}%` : "Pending"}</strong></div>
           </div>`
         )
@@ -1481,6 +1494,7 @@ function renderStudentReadOnlyCourses(standings) {
           (s) => `<section class="card">
             <h4>${esc(s.course.code)} · ${esc(s.course.title)}</h4>
             <div class="muted">Standing: ${s.currentWeightedAverage !== null ? `${Math.round(s.currentWeightedAverage)}%` : "Pending"} · Exam Readiness: ${s.examReadinessPercent}%</div>
+            ${unratedTopicsNote(s, true)}
             <div style="margin-top:10px;">
               ${s.assessments
                 .map(

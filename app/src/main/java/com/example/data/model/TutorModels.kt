@@ -459,6 +459,7 @@ data class CourseStanding(
     val examReadinessPercent: Int,
     val coveredExaminableCount: Int,
     val totalExaminableCount: Int,
+    val unratedCoveredCount: Int,
     val folderCompletenessCount: Int,
     val unsubmittedAssessmentCount: Int,
     val comprehensionAlerts: List<String>
