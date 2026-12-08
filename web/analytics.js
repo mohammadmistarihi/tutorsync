@@ -58,7 +58,10 @@ export function computeCourseStandings(courses, topics, assessments, materials, 
         if (t.latestUnderstanding === "understood") return sum + 1.0;
         if (t.latestUnderstanding === "partial") return sum + 0.6;
         if (t.latestUnderstanding === "unclear") return sum + 0.25;
-        return sum + 0.75;
+        // Covered but not yet rated by the student: 0.5 means "unknown".
+        // Must stay at or below "partial" so skipping feedback never scores
+        // higher than honest feedback. Same value in TutorAnalytics.kt.
+        return sum + 0.5;
       }, 0);
       examReadinessPercent = Math.min(100, Math.max(0, Math.round((weighted / examinable.length) * 100)));
     }

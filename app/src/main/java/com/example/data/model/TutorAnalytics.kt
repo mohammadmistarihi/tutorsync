@@ -53,7 +53,10 @@ object TutorAnalytics {
                         "understood" -> 1.0
                         "partial" -> 0.6
                         "unclear" -> 0.25
-                        else -> 0.75
+                        // Covered but not yet rated by the student: 0.5 means "unknown".
+                        // Must stay at or below "partial" so skipping feedback never scores
+                        // higher than honest feedback. Same value in web/analytics.js.
+                        else -> 0.5
                     }
                 }
                 ((weightedScore / examinable.size) * 100.0).roundToInt().coerceIn(0, 100)
