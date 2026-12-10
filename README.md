@@ -1,22 +1,52 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# TutorSync
 
-# Run and deploy your AI Studio app
+A tutoring management system for one teacher, one student and an optional supervisor: weekly plans, session logs, grades and exam readiness, behaviour notes, incidents and escalations, with strict rules about who may see what.
 
-This contains everything you need to run your app locally.
+- **Web portal** (`web/`): the teacher's complete tool, the supervisor's screens and a minimal read-only view for the student. Plain HTML, CSS and JavaScript modules, with no build step.
+- **Android app** (`app/`): Kotlin and Jetpack Compose. The student's main tool (plan, alarms, post-session forms) and a small teacher tool for use during sessions.
+- **Database:** Cloud Firestore with Google sign-in. The security rules (`firestore.rules`) enforce who sees what, and 75 tests cover them.
 
-View your app in AI Studio: https://ai.studio/apps/8a71fca2-7562-4d18-8b8d-db8c64094061
+## State (10 December 2026)
 
-## Run Locally
+Google AI Studio generated the code from the specification. A review then found 22 problems, and most are now fixed; `docs/fixes.md` gives the status of each, and lists the problems still open. The system is not in real use yet. The Git tag `handover-2026-12-10` marks the version handed to a developer.
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+## Documents
 
+| File | What it is for |
+|---|---|
+| `docs/handover.md` | **Start here** if you are working on the code |
+| `docs/spec.md` | The product specification. Section 14 records the decisions made while building, and the gaps |
+| `docs/features.md` | Every feature, by role, on the web and on Android: the checklist for any rebuild |
+| `docs/data-model.md` | Every collection in the database, its fields, and who can read or change it |
+| `docs/fixes.md` | The review findings, the fix list and its status |
+| `CLAUDE.md` | The owner's working instructions for Claude Code, and the project's commands |
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+## Running it
+
+You need Node.js. The web portal:
+
+```
+npx http-server web -p 8080 -c-1
+```
+
+Then open http://localhost:8080. Use `localhost`, because Google sign-in is allowed there. On Windows, type `npx.cmd` instead of `npx`. The local portal uses the real Firebase project.
+
+The tests:
+
+```
+npm install
+npm run test:rules
+npm run test:analytics
+```
+
+`test:rules` runs the database rules tests in the Firestore emulator (a local copy of the database; it needs Java). `test:analytics` tests the web copy of the calculations.
+
+The Android app opens in Android Studio; `docs/handover.md` explains how to build it.
+
+## Rules that do not change
+
+- **The visibility model.** Behaviour notes never reach the supervisor. Teaching feedback never reaches the teacher. Incidents reach the supervisor only through an escalation.
+- **The calculations exist twice**, in `web/analytics.js` and `TutorAnalytics.kt`, and must give the same answers.
+- **No secrets in the repository.** The repository is public.
+
+AI Studio's original README is kept in `docs/ai-studio-original-readme.md`.
