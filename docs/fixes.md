@@ -243,3 +243,13 @@ Worth recording so it does not get discarded in a rewrite.
 - **No secrets were committed.** The Firebase key in `google-services.json` is public by design, though it should be restricted in the Google Cloud console.
 
 The data model here is better than the one in the specification. Whatever happens to this code, that is worth keeping.
+
+---
+
+## Check on a real phone
+
+Some fixes are proven by the database-rules tests but have never been tried end to end, because the Android app cannot run on a phone yet (it needs a `debug.keystore`). Do these the first time it does, with three Google accounts: teacher, student, supervisor.
+
+- [ ] **Fix 8 — feedback reaches a late supervisor.** Create a Teacher–Student workspace; the student joins; the student fills in a post-session form, including teaching feedback. Only then does the supervisor join. The student opens the app once. The supervisor should now see that feedback; the teacher must not.
+- [ ] **Fix 9 / 12 — reschedule from the student's side.** The student asks to move a session. On the student's phone the request shows no Approve button. The teacher approves (web or phone): the session's date and time change at once, and the student's alarm follows the new time.
+- [ ] **Fix 12 — the teacher asks, the student approves.** The teacher asks to move a session; the student approves on the phone. The session moves. Also try a counter-proposal: the session moves to the counter date.
