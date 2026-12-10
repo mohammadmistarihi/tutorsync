@@ -8,6 +8,7 @@ import {
   arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -2122,23 +2123,44 @@ function bindLayoutEvents(assignment, role, standings) {
     toast("Assessment added");
   });
 
-  // Bulk save grades
+  // Bulk save grades. Fix 16: a box that had a score and is now empty clears
+  // that grade (the score field is removed, so it shows as Pending again),
+  // after a confirmation. Grades and clears go in one save.
   document.getElementById("btn-save-bulk-grades")?.addEventListener("click", async () => {
     const batch = writeBatch(db);
     let count = 0;
+    const toClear = [];
     document.querySelectorAll(".bulk-score-input").forEach((inp) => {
       const val = inp.value.trim();
+      const ref = doc(db, "tutoring_assignments", assignment.id, "assessments", inp.dataset.id);
       if (val !== "" && !Number.isNaN(Number(val))) {
-        batch.update(doc(db, "tutoring_assignments", assignment.id, "assessments", inp.dataset.id), {
-          score: Number(val),
-          updatedAt: serverTimestamp()
-        });
+        batch.update(ref, { score: Number(val), updatedAt: serverTimestamp() });
         count++;
+      } else if (val === "") {
+        const a = state.data.assessments.find((x) => x.id === inp.dataset.id);
+        if (a && typeof a.score === "number") toClear.push({ a, ref });
       }
     });
-    if (count > 0) {
-      await batch.commit();
-      toast(`Saved ${count} grade(s) to Cloud`);
+    if (toClear.length > 0) {
+      const list = toClear.map(({ a }) => `• ${a.title} (was ${a.score})`).join("\n");
+      const ok = window.confirm(
+        `Clear ${toClear.length === 1 ? "this grade" : `these ${toClear.length} grades`}? ` +
+          `${toClear.length === 1 ? "It" : "They"} will show as Pending again.\n\n${list}`
+      );
+      if (!ok) return;
+      toClear.forEach(({ ref }) => batch.update(ref, { score: deleteField(), updatedAt: serverTimestamp() }));
+    }
+    if (count > 0 || toClear.length > 0) {
+      try {
+        await batch.commit();
+        const parts = [];
+        if (count > 0) parts.push(`Saved ${count} grade(s)`);
+        if (toClear.length > 0) parts.push(`cleared ${toClear.length}`);
+        toast(parts.join(", "));
+      } catch (e) {
+        console.error("Could not save grades:", e);
+        toast("Could not save grades. Nothing was changed. Please try again.");
+      }
     }
   });
 

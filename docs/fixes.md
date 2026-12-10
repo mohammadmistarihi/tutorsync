@@ -183,6 +183,8 @@ Both clients only ever write a number. Writing `null` would be rejected by the r
 
 **Fix:** allow clearing a score — have the client remove the field and adjust the rule to accept its absence.
 
+**Status (10 December 2026): done.** The rules already accepted a missing score, so no rules change was needed. Web: emptying a score box and saving clears that grade after a confirmation. Android: the grade box has a Clear grade button. Both calculation files already treat a missing score as not graded yet.
+
 ---
 
 ## Group D — Will bite later

@@ -1248,3 +1248,30 @@ test("Delete planned session: the student, supervisor and outsiders cannot", asy
     await assertFails(sessionRef(otherDb, "sess_2").delete());
   }
 });
+
+// --- Fix 16: a score can be cleared (the field is removed, so it shows as pending) ---
+
+test("Clear score: the teacher can remove a score", async () => {
+  await seedFullCourse();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const ref = teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection("assessments").doc("asmt_1");
+  await assertSucceeds(
+    ref.update({ score: require("firebase/compat/app").default.firestore.FieldValue.delete(), updatedAt: new Date(Date.now() - 1000) })
+  );
+});
+
+test("Clear score: the student cannot remove a score", async () => {
+  await seedFullCourse();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const ref = studentDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection("assessments").doc("asmt_1");
+  await assertFails(
+    ref.update({ score: require("firebase/compat/app").default.firestore.FieldValue.delete(), updatedAt: new Date(Date.now() - 1000) })
+  );
+});
+
+test("Clear score: an empty (null) score is still refused", async () => {
+  await seedFullCourse();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const ref = teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection("assessments").doc("asmt_1");
+  await assertFails(ref.update({ score: null, updatedAt: new Date(Date.now() - 1000) }));
+});

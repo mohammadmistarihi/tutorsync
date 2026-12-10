@@ -444,6 +444,14 @@ class TutorViewModel(
         }
     }
 
+    fun clearAssessmentScore(assignmentId: String, assessmentId: String) {
+        viewModelScope.launch {
+            repository.clearAssessmentScore(assignmentId, assessmentId)
+                .onSuccess { _bannerMessage.value = "Grade cleared" }
+                .onFailure { _bannerMessage.value = it.localizedMessage ?: "Could not clear grade" }
+        }
+    }
+
     fun saveOrPublishPlan(
         assignment: TutoringAssignment,
         existingPlan: WeeklyPlan?,

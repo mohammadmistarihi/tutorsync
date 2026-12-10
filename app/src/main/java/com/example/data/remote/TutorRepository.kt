@@ -642,6 +642,31 @@ class TutorRepository(
         }
     }
 
+    // Fix 16: clear a grade. The score field is removed (the rules refuse an
+    // empty value), so the assessment shows as pending again. Same on the web.
+    suspend fun clearAssessmentScore(
+        assignmentId: String,
+        assessmentId: String
+    ): Result<Unit> {
+        val docRef = db.collection("tutoring_assignments").document(assignmentId)
+            .collection("assessments").document(assessmentId)
+        return try {
+            requireUserId()
+            docRef.update(
+                mapOf(
+                    "score" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun createOrPublishWeeklyPlan(
         assignment: TutoringAssignment,
         existingPlan: WeeklyPlan?,

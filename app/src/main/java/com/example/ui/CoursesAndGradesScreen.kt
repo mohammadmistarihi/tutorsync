@@ -543,7 +543,18 @@ fun CoursesAndGradesScreen(
                     enabled = scoreInput.toDoubleOrNull() != null
                 ) { Text("Save Grade") }
             },
-            dismissButton = { TextButton(onClick = { enterScoreAssessment = null }) { Text("Cancel") } }
+            dismissButton = {
+                Row {
+                    // Fix 16: a grade entered by mistake can be removed (shows as pending again).
+                    if (scoreTarget.score != null) {
+                        TextButton(onClick = {
+                            viewModel.clearAssessmentScore(assignment.id, scoreTarget.id)
+                            enterScoreAssessment = null
+                        }) { Text("Clear grade") }
+                    }
+                    TextButton(onClick = { enterScoreAssessment = null }) { Text("Cancel") }
+                }
+            }
         )
     }
 
