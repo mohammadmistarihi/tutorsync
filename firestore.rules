@@ -723,12 +723,14 @@ service cloud.firestore {
                          // Fix 7: who may read it comes from the workspace record, not the app.
                          incoming().teacherUid == parentAssignment(assignmentId).teacherUid &&
                          incoming().supervisorUid == parentAssignment(assignmentId).supervisorUid;
+        // Fix 8: only the student who wrote it may update it, and only to add the
+        // workspace's real supervisor (catching up feedback written before the
+        // supervisor joined). The teacher cannot edit feedback at all.
         allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) &&
-                         existing().teacherUid == request.auth.uid &&
+                         existing().studentUid == request.auth.uid &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['supervisorUid', 'memberUids']) &&
                          isValidTeachingFeedback(incoming()) &&
-                         // Fix 7: the teacher may only add the workspace's real supervisor,
-                         // never point this field at anyone else (e.g. himself).
+                         // Fix 7: never point this field at anyone but the real supervisor.
                          incoming().supervisorUid == parentAssignment(assignmentId).supervisorUid;
         allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) && existing().studentUid == request.auth.uid;
       }

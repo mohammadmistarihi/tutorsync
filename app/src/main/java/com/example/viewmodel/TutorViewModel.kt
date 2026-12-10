@@ -91,6 +91,7 @@ class TutorViewModel(
     val hasPendingSync: StateFlow<Boolean> = _hasPendingSync.asStateFlow()
 
     private var lastSyncedMemberKey: String = ""
+    private var lastFeedbackCatchUpKey: String = ""
 
     val assignmentsState: StateFlow<UiState<List<TutoringAssignment>>> =
         repository.observeAssignmentsWithSyncState()
@@ -147,6 +148,18 @@ class TutorViewModel(
                         lastSyncedMemberKey = syncKey
                         viewModelScope.launch {
                             repository.syncMemberUidsAcrossAssignment(assignment)
+                        }
+                    }
+                }
+
+                // Fix 8: the student's app shares earlier feedback with a supervisor
+                // who joined later. Once per workspace and supervisor. Same in web/app.js.
+                if (assignment.studentUid == currentUserId && assignment.supervisorUid.isNotBlank()) {
+                    val catchUpKey = "${assignment.id}:${assignment.supervisorUid}"
+                    if (catchUpKey != lastFeedbackCatchUpKey) {
+                        lastFeedbackCatchUpKey = catchUpKey
+                        viewModelScope.launch {
+                            repository.catchUpFeedbackForSupervisor(assignment)
                         }
                     }
                 }

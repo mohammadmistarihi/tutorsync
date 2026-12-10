@@ -735,14 +735,63 @@ test("Feedback: teacher cannot point the supervisor field at himself", async () 
   );
 });
 
-test("Feedback: teacher can add the workspace's real supervisor to older feedback", async () => {
+// Fix 8: catching up older feedback for a late-joining supervisor is done by the
+// student's app, not the teacher's. The teacher cannot edit feedback at all.
+test("Feedback: teacher cannot edit feedback at all, even to add the real supervisor", async () => {
   await seedFeedbackBeforeSupervisorJoined();
   const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
-  await assertSucceeds(
+  await assertFails(
     feedbackRef(teacherDb, "fb_old").update({
       supervisorUid: SUPERVISOR_UID,
       memberUids: [STUDENT_UID, SUPERVISOR_UID],
     })
+  );
+});
+
+test("Feedback: student can add the workspace's real supervisor to his older feedback", async () => {
+  await seedFeedbackBeforeSupervisorJoined();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(
+    feedbackRef(studentDb, "fb_old").update({
+      supervisorUid: SUPERVISOR_UID,
+      memberUids: [STUDENT_UID, SUPERVISOR_UID],
+    })
+  );
+});
+
+test("Feedback: student cannot re-address older feedback to the teacher", async () => {
+  await seedFeedbackBeforeSupervisorJoined();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    feedbackRef(studentDb, "fb_old").update({
+      supervisorUid: TEACHER_UID,
+      memberUids: [STUDENT_UID, TEACHER_UID],
+    })
+  );
+});
+
+test("Feedback: student's catch-up cannot change the ratings", async () => {
+  await seedFeedbackBeforeSupervisorJoined();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    feedbackRef(studentDb, "fb_old").update({
+      supervisorUid: SUPERVISOR_UID,
+      memberUids: [STUDENT_UID, SUPERVISOR_UID],
+      paceRating: 1,
+    })
+  );
+});
+
+test("Feedback: the student's catch-up query (his own feedback) is allowed", async () => {
+  await seedFeedbackBeforeSupervisorJoined();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(
+    studentDb
+      .collection("tutoring_assignments")
+      .doc(ASSIGNMENT_ID)
+      .collection("teaching_feedback")
+      .where("memberUids", "array-contains", STUDENT_UID)
+      .get()
   );
 });
 

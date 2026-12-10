@@ -65,7 +65,8 @@ const state = {
     teachingFeedbackMonthly: [],
     studyLogs: []
   },
-  lastSyncedKey: ""
+  lastSyncedKey: "",
+  lastFeedbackCatchUpKey: ""
 };
 
 let unsubAssignments = null;
@@ -200,7 +201,6 @@ async function syncMemberUidsAcrossAssignment(assignment) {
   const allMembers = [assignment.teacherUid, assignment.studentUid, assignment.supervisorUid].filter(Boolean);
   const tsMembers = [assignment.teacherUid, assignment.studentUid].filter(Boolean);
   const tSupMembers = [assignment.teacherUid, assignment.supervisorUid].filter(Boolean);
-  const sSupMembers = [assignment.studentUid, assignment.supervisorUid].filter(Boolean);
 
   const sharedCols = [
     "courses", "topics", "assessments", "weekly_plans", "planned_sessions",
@@ -275,24 +275,8 @@ async function syncMemberUidsAcrossAssignment(assignment) {
     } catch (_) {}
   }
 
-  try {
-    const snap = await getDocs(
-      query(
-        collection(db, "tutoring_assignments", assignment.id, "teaching_feedback"),
-        where("teacherUid", "==", state.user.uid)
-      )
-    );
-    snap.forEach((d) => {
-      const cur = d.data().memberUids || [];
-      if (cur.length !== sSupMembers.length || !sSupMembers.every((u) => cur.includes(u))) {
-        batch.update(d.ref, {
-          supervisorUid: assignment.supervisorUid || "",
-          memberUids: sSupMembers
-        });
-        ops++;
-      }
-    });
-  } catch (_) {}
+  // Teaching feedback is not touched here: the teacher cannot see or edit it.
+  // The student's app catches it up instead (catchUpFeedbackForSupervisor, fix 8).
 
   if (ops > 0) {
     try {
@@ -300,6 +284,36 @@ async function syncMemberUidsAcrossAssignment(assignment) {
     } catch (e) {
       console.warn("Member sync batch partial/skipped:", e?.message);
     }
+  }
+}
+
+// Fix 8: feedback the student wrote before the supervisor joined names no
+// supervisor, so the supervisor cannot see it. Only the student can see his own
+// feedback, so the student's app adds the supervisor to it. The rules allow
+// changing only the supervisor fields, and only to the workspace's real supervisor.
+// Same in TutorRepository.kt (catchUpFeedbackForSupervisor).
+async function catchUpFeedbackForSupervisor(assignment) {
+  const uid = state.user?.uid;
+  if (!uid || assignment.studentUid !== uid || !assignment.supervisorUid) return;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, "tutoring_assignments", assignment.id, "teaching_feedback"),
+        where("memberUids", "array-contains", uid)
+      )
+    );
+    const behind = snap.docs.filter((d) => d.data().supervisorUid !== assignment.supervisorUid);
+    if (behind.length === 0) return;
+    const batch = writeBatch(db);
+    behind.forEach((d) => {
+      batch.update(d.ref, {
+        supervisorUid: assignment.supervisorUid,
+        memberUids: [uid, assignment.supervisorUid]
+      });
+    });
+    await batch.commit();
+  } catch (e) {
+    console.error("Could not share earlier feedback with the supervisor:", e);
   }
 }
 
@@ -314,6 +328,14 @@ function subscribeAssignmentStreams(assignment) {
     if (key !== state.lastSyncedKey && (assignment.memberUids || []).length > 1) {
       state.lastSyncedKey = key;
       syncMemberUidsAcrossAssignment(assignment);
+    }
+  }
+
+  if (assignment.studentUid === uid && assignment.supervisorUid) {
+    const key = `${assignment.id}:${assignment.supervisorUid}`;
+    if (key !== state.lastFeedbackCatchUpKey) {
+      state.lastFeedbackCatchUpKey = key;
+      catchUpFeedbackForSupervisor(assignment);
     }
   }
 

@@ -335,6 +335,44 @@ class TutorRepository(
         }
     }
 
+    /**
+     * Fix 8: feedback the student wrote before the supervisor joined names no
+     * supervisor, so the supervisor cannot see it. Only the student can see his own
+     * feedback, so the student's app adds the supervisor to it. The rules allow
+     * changing only the supervisor fields, and only to the workspace's real supervisor.
+     * Same in web/app.js (catchUpFeedbackForSupervisor).
+     */
+    suspend fun catchUpFeedbackForSupervisor(assignment: TutoringAssignment): Result<Int> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (assignment.studentUid != uid || assignment.supervisorUid.isBlank()) return Result.success(0)
+        return try {
+            val snap = db.collection("tutoring_assignments").document(assignment.id)
+                .collection("teaching_feedback")
+                .whereArrayContains("memberUids", uid)
+                .get().await()
+            val behind = snap.documents.filter { it.getString("supervisorUid") != assignment.supervisorUid }
+            if (behind.isNotEmpty()) {
+                val batch = db.batch()
+                behind.forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "supervisorUid" to assignment.supervisorUid,
+                            "memberUids" to listOf(uid, assignment.supervisorUid)
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(behind.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("TutorRepository", "Could not share earlier feedback with the supervisor", e)
+            Result.failure(e)
+        }
+    }
+
     suspend fun syncMemberUidsAcrossAssignment(assignment: TutoringAssignment): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         if (assignment.teacherUid != uid) return Result.success(Unit)
