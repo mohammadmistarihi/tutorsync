@@ -39,10 +39,13 @@ export function computeCourseStandings(courses, topics, assessments, materials, 
       return s + pct * ((Number(a.weight) || 0) / 100);
     }, 0);
     const currentWeightedAverage = completedWeight > 0 ? earnedWeightedPoints / (completedWeight / 100) : null;
-    const totalDefinedWeight = Math.max(
-      cAssessments.reduce((s, a) => s + (Number(a.weight) || 0), 0),
-      100
-    );
+    // Total of the weights the teacher entered. Shown on screen with a warning
+    // when it is not 100, because the figures below quietly treat anything
+    // under 100 as 100. Small rounding (33.3 + 33.3 + 33.4) still counts as 100.
+    // Same rule in TutorAnalytics.kt.
+    const totalEnteredWeight = cAssessments.reduce((s, a) => s + (Number(a.weight) || 0), 0);
+    const weightsNeedAttention = cAssessments.length > 0 && Math.abs(totalEnteredWeight - 100) > 0.01;
+    const totalDefinedWeight = Math.max(totalEnteredWeight, 100);
     const remainingWeight = Math.max(0, totalDefinedWeight - completedWeight);
     const target = Number(course.targetGrade || 90);
     const targetPointsNeeded = target * (totalDefinedWeight / 100);
@@ -112,6 +115,8 @@ export function computeCourseStandings(courses, topics, assessments, materials, 
       materials: cMaterials,
       completedWeight,
       remainingWeight,
+      totalEnteredWeight,
+      weightsNeedAttention,
       currentWeightedAverage,
       requiredAverageOnRemaining,
       maxReachableGrade,

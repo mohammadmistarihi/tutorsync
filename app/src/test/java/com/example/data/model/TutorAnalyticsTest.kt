@@ -2,6 +2,7 @@ package com.example.data.model
 
 import java.util.Calendar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -9,7 +10,7 @@ import org.junit.Test
  * Tests for the Android copy of the analytics calculations (TutorAnalytics.kt).
  *
  * The same example cases were checked against the web copy (web/analytics.js)
- * when fixes 1–3 were made, so both copies should give these same answers.
+ * when fixes 1–4 were made, so both copies should give these same answers.
  * If you change a calculation, change it in both files and update these tests.
  *
  * Run: open this file in Android Studio and click the green arrow next to
@@ -164,5 +165,27 @@ class TutorAnalyticsTest {
     fun fix3_targetAlreadySecured_givesNegativeNeeded() {
         val s = standingForGrades(60.0, 70.0 to 100.0, 30.0 to null)
         assertEquals(-33.3, s.requiredAverageOnRemaining!!, 0.1)
+    }
+
+    // ---------- Fix 4: weight total and warning ----------
+
+    @Test
+    fun fix4_weightsAddUpTo37_needAttention() {
+        val s = standingForGrades(90.0, 30.0 to null, 7.0 to null)
+        assertEquals(37.0, s.totalEnteredWeight, 0.001)
+        assertTrue(s.weightsNeedAttention)
+    }
+
+    @Test
+    fun fix4_smallRounding_countsAs100() {
+        val s = standingForGrades(90.0, 33.3 to null, 33.3 to null, 33.4 to null)
+        assertFalse(s.weightsNeedAttention)
+    }
+
+    @Test
+    fun fix4_noAssessmentsYet_noWarning() {
+        val s = standingForGrades(90.0)
+        assertEquals(0.0, s.totalEnteredWeight, 0.001)
+        assertFalse(s.weightsNeedAttention)
     }
 }

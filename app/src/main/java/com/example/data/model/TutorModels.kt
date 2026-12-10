@@ -454,6 +454,8 @@ data class CourseStanding(
     val course: Course,
     val completedWeight: Double,
     val remainingWeight: Double,
+    val totalEnteredWeight: Double,
+    val weightsNeedAttention: Boolean,
     val currentWeightedAverage: Double?,
     val requiredAverageOnRemaining: Double?,
     val maxReachableGrade: Double,

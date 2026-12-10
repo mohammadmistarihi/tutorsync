@@ -32,7 +32,13 @@ object TutorAnalytics {
             } else {
                 null
             }
-            val totalDefinedWeight = courseAssessments.sumOf { it.weight }.coerceAtLeast(100.0)
+            // Total of the weights the teacher entered. Shown on screen with a warning
+            // when it is not 100, because the figures below quietly treat anything
+            // under 100 as 100. Small rounding (33.3 + 33.3 + 33.4) still counts as 100.
+            // Same rule in web/analytics.js.
+            val totalEnteredWeight = courseAssessments.sumOf { it.weight }
+            val weightsNeedAttention = courseAssessments.isNotEmpty() && abs(totalEnteredWeight - 100.0) > 0.01
+            val totalDefinedWeight = totalEnteredWeight.coerceAtLeast(100.0)
             val remainingWeight = (totalDefinedWeight - completedWeight).coerceAtLeast(0.0)
             val targetPointsNeeded = course.targetGrade * (totalDefinedWeight / 100.0)
             val requiredAvgOnRemaining = if (remainingWeight > 0.0) {
@@ -105,6 +111,8 @@ object TutorAnalytics {
                 course = course,
                 completedWeight = completedWeight,
                 remainingWeight = remainingWeight,
+                totalEnteredWeight = totalEnteredWeight,
+                weightsNeedAttention = weightsNeedAttention,
                 currentWeightedAverage = currentAvg,
                 requiredAverageOnRemaining = requiredAvgOnRemaining,
                 maxReachableGrade = maxReachableGrade,

@@ -199,6 +199,29 @@ fun CoursesAndGradesScreen(
                         )
                     }
 
+                    // Total of entered assessment weights, for whoever can edit them
+                    // (same wording as weightTotalNote in web/app.js). Nothing shown
+                    // for a course with no assessments yet.
+                    if (canEditAcademic) {
+                        val rounded = (standing.totalEnteredWeight * 10).roundToInt() / 10.0
+                        val totalText = if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
+                        if (standing.weightsNeedAttention) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "⚠ Assessment weights add up to $totalText%, not 100%. Standing and \"needed\" figures are unreliable until this is fixed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else if (standing.totalEnteredWeight > 0.0) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "✓ Weights add up to 100%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // Weighted Standing & Needed on Remaining

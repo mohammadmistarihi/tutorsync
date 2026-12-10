@@ -89,6 +89,19 @@ function unratedTopicsNote(s, forStudent = false) {
   return `<div class="muted" style="margin-top:4px;">⚠ ${esc(text)}</div>`;
 }
 
+// Teacher-only line showing the total of the entered assessment weights.
+// Warns when it is not 100%, because standing figures quietly treat a smaller
+// total as 100. Nothing is shown for a course with no assessments yet.
+// Same wording on the Android courses screen.
+function weightTotalNote(s) {
+  if (s.assessments.length === 0) return "";
+  if (!s.weightsNeedAttention) {
+    return `<div class="muted" style="margin-top:4px;">✓ Weights add up to 100%</div>`;
+  }
+  const total = Number(s.totalEnteredWeight.toFixed(1));
+  return `<div class="card card-warn" style="margin-top:8px; padding:8px;">⚠ Assessment weights add up to <strong>${esc(total)}%</strong>, not 100%. Standing and "needed" figures are unreliable until this is fixed.</div>`;
+}
+
 // What to show in the "Needed for target" box: the big value and the small line under it.
 // Over 100% needed is impossible, and 0% or less means the target is already secured,
 // so neither is shown as a raw percentage. Same rules on the Android courses screen.
@@ -1135,6 +1148,7 @@ function renderTeacherCoursesAndBulkGrades(assignment, standings) {
           </div>
           <div class="progress-bar"><div class="progress-fill" style="width:${s.examReadinessPercent}%;"></div></div>
           ${unratedTopicsNote(s)}
+          ${weightTotalNote(s)}
           <div class="grid-2" style="margin-top:12px;">
             <div class="stat-box">
               <div class="stat-label">Current Standing</div>
