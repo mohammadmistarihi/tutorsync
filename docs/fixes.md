@@ -247,6 +247,8 @@ The fallback returns `["student"]`. The database rules would block the data anyw
 
 **Fix:** return an empty list and display "you do not have access to this assignment".
 
+**Status (10 December 2026): done on the web; Android still to do.** The web portal now shows "You do not have access to this workspace", keeping the workspace picker, New / Join and Sign out. The Android app (`TutorViewModel.kt`, where the role list is built) still falls back to student; its error screen has no way to switch workspace, so doing it there needs a small redesign of that screen first.
+
 ---
 
 ## What is working well

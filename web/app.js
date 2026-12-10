@@ -189,13 +189,15 @@ function availableRoles(assignment) {
   if (assignment.teacherUid === uid) roles.push("teacher");
   if (assignment.studentUid === uid) roles.push("student");
   if (assignment.supervisorUid === uid && assignment.mode !== "parent") roles.push("supervisor");
-  return roles.length ? roles : ["student"];
+  // Fix 22: no seat means no role. The page then says so, rather than quietly
+  // showing empty student screens and hiding the misconfiguration.
+  return roles;
 }
 
 function effectiveRole(assignment) {
   const roles = availableRoles(assignment);
   if (state.roleOverride && roles.includes(state.roleOverride)) return state.roleOverride;
-  return roles[0] || "student";
+  return roles[0] || null;
 }
 
 function clearSubcollectionListeners() {
@@ -843,8 +845,13 @@ function render() {
     return;
   }
 
-  const role = effectiveRole(assignment);
   const roles = availableRoles(assignment);
+  if (roles.length === 0) {
+    root.innerHTML = renderNoAccess(assignment);
+    bindLayoutEvents(assignment, null, []);
+    return;
+  }
+  const role = effectiveRole(assignment);
   const tabs = getTabsForRole(role, assignment);
   if (!tabs.some((t) => t.key === state.activeTab)) {
     state.activeTab = tabs[0].key;
@@ -939,6 +946,46 @@ function render() {
   `;
 
   bindLayoutEvents(assignment, role, standings);
+}
+
+// Fix 22: shown when the signed-in account holds no seat in the chosen
+// workspace. Keeps the workspace picker, New / Join and Sign out.
+function renderNoAccess(assignment) {
+  return `
+    <div class="app-layout">
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <div>
+            <div class="brand-eyebrow">TutorSync</div>
+            <h2>Web Portal</h2>
+          </div>
+        </div>
+        <label class="field">
+          Workspace
+          <select id="workspace-select">
+            ${state.assignments
+              .map(
+                (a) =>
+                  `<option value="${esc(a.id)}" ${a.id === assignment.id ? "selected" : ""}>${esc(a.title)} (${esc(a.mode)})</option>`
+              )
+              .join("")}
+          </select>
+        </label>
+        <div class="sidebar-footer">
+          <div class="muted">${esc(state.user.displayName || state.user.email || "Signed in")}</div>
+          <button id="btn-new-workspace" class="btn btn-outline btn-sm">+ New / Join Workspace</button>
+          <button id="btn-sign-out" class="btn btn-outline btn-sm">Sign out</button>
+        </div>
+      </aside>
+      <main class="main-area">
+        <section class="card">
+          <h3>You do not have access to this workspace</h3>
+          <p>Your account is not the teacher, student or supervisor of <strong>${esc(assignment.title)}</strong>.</p>
+          <p class="muted">Ask the teacher for an invite code, or choose another workspace.</p>
+        </section>
+      </main>
+    </div>
+  `;
 }
 
 function getTabsForRole(role, assignment) {
