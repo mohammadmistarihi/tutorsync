@@ -284,6 +284,57 @@ class TutorRepository(
         }
     }
 
+    /**
+     * Teacher replaces the invite code for an empty seat ("student" or "supervisor"),
+     * e.g. after the old one expired. Step 1 (one batch): create the new invite and
+     * save the new code on the assignment. Step 2 (separate save): delete the old
+     * invite so its code stops working. Step 2 is separate because the rules refuse
+     * to delete an invite that is already gone, which must not block the new code.
+     * Same in web/app.js (replaceInviteCode).
+     */
+    suspend fun replaceInviteCode(assignment: TutoringAssignment, seat: String): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val isSupervisor = seat == "supervisor"
+        val field = if (isSupervisor) "supervisorInviteCode" else "studentInviteCode"
+        val oldCode = if (isSupervisor) assignment.supervisorInviteCode else assignment.studentInviteCode
+        val newCode = generateInviteCode(if (isSupervisor) "SUP" else "STU")
+        val expiresAt = Timestamp(Date(System.currentTimeMillis() + INVITE_VALID_DAYS * 24L * 60 * 60 * 1000))
+        return try {
+            val batch = db.batch()
+            batch.set(
+                db.collection("assignment_invites").document(newCode),
+                mapOf(
+                    "assignmentId" to assignment.id,
+                    "role" to if (isSupervisor) "supervisor" else "student",
+                    "assignmentTitle" to assignment.title.ifBlank { "Tutoring" }.take(120),
+                    "teacherName" to assignment.teacherName.ifBlank { "Tutor" }.take(80),
+                    "createdByUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "expiresAt" to expiresAt
+                )
+            )
+            batch.update(
+                db.collection("tutoring_assignments").document(assignment.id),
+                mapOf(field to newCode, "updatedAt" to FieldValue.serverTimestamp())
+            )
+            batch.commit().await()
+
+            if (oldCode.isNotBlank()) {
+                try {
+                    db.collection("assignment_invites").document(oldCode).delete().await()
+                } catch (e: FirebaseFirestoreException) {
+                    Log.w("TutorRepository", "Old invite not deleted (it may already be gone): $oldCode", e)
+                }
+            }
+            Result.success(newCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("TutorRepository", "Could not create a new invite code", e)
+            Result.failure(IllegalStateException("Could not create a new code. Please try again."))
+        }
+    }
+
     suspend fun syncMemberUidsAcrossAssignment(assignment: TutoringAssignment): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         if (assignment.teacherUid != uid) return Result.success(Unit)

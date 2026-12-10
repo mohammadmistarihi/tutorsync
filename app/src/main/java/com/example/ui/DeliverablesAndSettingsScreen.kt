@@ -253,19 +253,36 @@ fun DeliverablesAndSettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (assignment.studentInviteCode.isNotBlank() && assignment.mode != "solo") {
+                // One line per seat: "joined" once filled; otherwise the code, plus a
+                // "New code" button for the teacher. Same in web/app.js (inviteSeatHtml).
+                if (assignment.mode != "solo") {
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Student Invite Code: ${assignment.studentInviteCode}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary
+                    InviteSeatRow(
+                        label = "Student",
+                        code = assignment.studentInviteCode,
+                        filled = assignment.studentUid.isNotBlank(),
+                        isTeacher = isTeacher,
+                        color = MaterialTheme.colorScheme.primary,
+                        onNewCode = { viewModel.replaceInviteCode(assignment, "student") }
                     )
                 }
-                if (assignment.supervisorInviteCode.isNotBlank() && assignment.mode == "teacher_student") {
+                if (assignment.mode == "teacher_student") {
+                    InviteSeatRow(
+                        label = "Supervisor",
+                        code = assignment.supervisorInviteCode,
+                        filled = assignment.supervisorUid.isNotBlank(),
+                        isTeacher = isTeacher,
+                        color = MaterialTheme.colorScheme.secondary,
+                        onNewCode = { viewModel.replaceInviteCode(assignment, "supervisor") }
+                    )
+                }
+                val hasEmptySeat = (assignment.mode != "solo" && assignment.studentUid.isBlank()) ||
+                    (assignment.mode == "teacher_student" && assignment.supervisorUid.isBlank())
+                if (isTeacher && hasEmptySeat) {
                     Text(
-                        text = "Supervisor Invite Code: ${assignment.supervisorInviteCode}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.secondary
+                        text = "Codes expire 7 days after they're made. If one stops working, make a new one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -493,5 +510,39 @@ fun DeliverablesAndSettingsScreen(
             },
             dismissButton = { TextButton(onClick = { respondEscalation = null }) { Text("Cancel") } }
         )
+    }
+}
+
+/**
+ * One invite seat. A filled seat shows "joined"; an empty seat shows its code and a
+ * "New code" button, to the teacher only (codes act as passwords for the seat).
+ * Same in web/app.js (inviteSeatHtml).
+ */
+@Composable
+private fun InviteSeatRow(
+    label: String,
+    code: String,
+    filled: Boolean,
+    isTeacher: Boolean,
+    color: androidx.compose.ui.graphics.Color,
+    onNewCode: () -> Unit
+) {
+    if (filled) {
+        Text(text = "$label: joined ✓", style = MaterialTheme.typography.titleSmall, color = color)
+        return
+    }
+    if (!isTeacher) return
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$label Invite Code: ${code.ifBlank { "—" }}",
+            style = MaterialTheme.typography.titleSmall,
+            color = color,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = onNewCode) { Text("New code") }
     }
 }

@@ -349,6 +349,40 @@ test("Creating invites: teacher can create a 7-day invite for their own assignme
   );
 });
 
+test("Replacing a code: teacher creates a new invite, updates the assignment, then deletes the old invite", async () => {
+  const { FieldValue } = require("firebase/compat/app").default.firestore;
+  await seedOpenAssignmentWithInvites();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const NEW_CODE = "STUHHHHHHHHHH";
+
+  // Step 1 (one batch): new invite + new code on the assignment. Same as both apps.
+  const batch = teacherDb.batch();
+  batch.set(
+    teacherDb.collection("assignment_invites").doc(NEW_CODE),
+    invitePayload({ createdAt: FieldValue.serverTimestamp() })
+  );
+  batch.update(teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID), {
+    studentInviteCode: NEW_CODE,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  await assertSucceeds(batch.commit());
+
+  // Step 2 (separate save): delete the old invite.
+  await assertSucceeds(teacherDb.collection("assignment_invites").doc(STU_CODE).delete());
+});
+
+test("Replacing a code: an outsider cannot change an assignment's code or delete its invite", async () => {
+  await seedOpenAssignmentWithInvites();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  await assertFails(
+    outsiderDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).update({
+      studentInviteCode: "STUIIIIIIIIII",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(outsiderDb.collection("assignment_invites").doc(STU_CODE).delete());
+});
+
 test("Creating invites: an invite with no expiry is refused", async () => {
   await seedOpenAssignmentWithInvites();
   const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();

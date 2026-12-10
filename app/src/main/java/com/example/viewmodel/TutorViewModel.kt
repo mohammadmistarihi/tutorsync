@@ -355,6 +355,18 @@ class TutorViewModel(
         }
     }
 
+    fun replaceInviteCode(assignment: TutoringAssignment, seat: String) {
+        viewModelScope.launch {
+            repository.replaceInviteCode(assignment, seat)
+                .onSuccess {
+                    _bannerMessage.value = "New ${if (seat == "supervisor") "supervisor" else "student"} code created"
+                }
+                .onFailure {
+                    _bannerMessage.value = it.localizedMessage ?: "Could not create a new code. Please try again."
+                }
+        }
+    }
+
     fun toggleSelfStudentLink(assignment: TutoringAssignment, enable: Boolean) {
         viewModelScope.launch {
             repository.toggleSelfStudentLink(assignment, enable)

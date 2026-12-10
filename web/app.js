@@ -7,6 +7,7 @@ import {
   addDoc,
   arrayUnion,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -541,6 +542,69 @@ async function redeemInviteCode(codeRaw) {
   toast("Joined workspace! Syncing...");
 }
 
+// Teacher replaces the invite code for an empty seat ("student" or "supervisor"),
+// e.g. after the old one expired. Step 1 (one batch): create the new invite and
+// save the new code on the assignment. Step 2 (separate save): delete the old
+// invite so its code stops working. Step 2 is separate because the rules refuse
+// to delete an invite that is already gone, which must not block the new code.
+// Same in TutorRepository.kt (replaceInviteCode).
+async function replaceInviteCode(assignment, seat) {
+  const isSupervisor = seat === "supervisor";
+  const field = isSupervisor ? "supervisorInviteCode" : "studentInviteCode";
+  const oldCode = assignment[field] || "";
+  const newCode = generateInviteCode(isSupervisor ? "SUP" : "STU");
+  const expiresAt = new Date(Date.now() + INVITE_VALID_DAYS * 24 * 60 * 60 * 1000);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, "assignment_invites", newCode), {
+    assignmentId: assignment.id,
+    role: isSupervisor ? "supervisor" : "student",
+    assignmentTitle: (assignment.title || "Tutoring").slice(0, 120),
+    teacherName: (assignment.teacherName || "Tutor").slice(0, 80),
+    createdByUid: state.user.uid,
+    createdAt: serverTimestamp(),
+    expiresAt
+  });
+  batch.update(doc(db, "tutoring_assignments", assignment.id), {
+    [field]: newCode,
+    updatedAt: serverTimestamp()
+  });
+  await batch.commit();
+
+  if (oldCode) {
+    try {
+      await deleteDoc(doc(db, "assignment_invites", oldCode));
+    } catch (e) {
+      console.warn("Old invite not deleted (it may already be gone):", oldCode, e);
+    }
+  }
+  toast(`New ${isSupervisor ? "supervisor" : "student"} code created`);
+}
+
+// One seat's invite display in the top bar. A filled seat shows "joined";
+// an empty seat shows its code, plus a "New code" button for the teacher.
+// Codes are shown only to the teacher: they act as passwords for the seat.
+function inviteSeatHtml(assignment, role, seat) {
+  const isSupervisor = seat === "supervisor";
+  const seatExists = isSupervisor ? assignment.mode === "teacher_student" : assignment.mode !== "solo";
+  if (!seatExists) return "";
+  const label = isSupervisor ? "Supervisor" : "Student";
+  const filled = isSupervisor ? assignment.supervisorUid : assignment.studentUid;
+  if (filled) return `<span class="pill">${label}: joined ✓</span>`;
+  if (role !== "teacher") return "";
+  const code = isSupervisor ? assignment.supervisorInviteCode : assignment.studentInviteCode;
+  return `<span class="pill">${label} Code: <strong class="mono">${esc(code || "—")}</strong></span>
+    <button class="btn btn-outline btn-sm btn-new-invite" data-seat="${seat}">New code</button>`;
+}
+
+function inviteCodesHtml(assignment, role) {
+  const seats = inviteSeatHtml(assignment, role, "student") + inviteSeatHtml(assignment, role, "supervisor");
+  const showsButton = seats.includes("btn-new-invite");
+  return seats + (showsButton
+    ? `<div class="muted" style="width:100%; font-size:12px;">Codes expire 7 days after they're made. If one stops working, make a new one.</div>`
+    : "");
+}
+
 function baseMembersPayload(a) {
   return {
     teacherUid: a.teacherUid,
@@ -672,8 +736,7 @@ function render() {
             <div class="muted">Mode: ${esc(assignment.mode.replace("_", " "))} · Teacher: ${esc(assignment.teacherName || "—")} · Student: ${esc(assignment.studentName || "Pending join")}</div>
           </div>
           <div class="topbar-meta">
-            ${assignment.studentInviteCode && assignment.mode !== "solo" ? `<span class="pill">Student Code: <strong class="mono">${esc(assignment.studentInviteCode)}</strong></span>` : ""}
-            ${assignment.supervisorInviteCode && assignment.mode === "teacher_student" ? `<span class="pill">Supervisor Code: <strong class="mono">${esc(assignment.supervisorInviteCode)}</strong></span>` : ""}
+            ${inviteCodesHtml(assignment, role)}
           </div>
         </header>
 
@@ -1608,6 +1671,18 @@ function bindOnboardingEvents() {
 
 function bindLayoutEvents(assignment, role, standings) {
   document.getElementById("btn-sign-out")?.addEventListener("click", handleSignOut);
+  document.querySelectorAll(".btn-new-invite").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await replaceInviteCode(assignment, btn.dataset.seat);
+      } catch (e) {
+        console.error("Could not create a new invite code:", e);
+        toast("Could not create a new code. Please try again.");
+        btn.disabled = false;
+      }
+    });
+  });
   document.getElementById("btn-new-workspace")?.addEventListener("click", () => {
     state.assignments = [];
     render();
