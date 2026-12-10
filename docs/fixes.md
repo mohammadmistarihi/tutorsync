@@ -9,6 +9,50 @@ Before starting any item, ask Claude Code to explain what it is going to change 
 
 ---
 
+## Status at handover (10 December 2026)
+
+Every item below now has a **Status** line under its fix. This table is the summary. A commit is a saved change on GitHub; `git show <commit>` shows exactly what it changed. "Rules deployed" means the change to `firestore.rules` is live on the real database.
+
+| # | Problem | Status | Commits |
+|---|---|---|---|
+| 1 | Correlation could never find a link | ✅ Done, both apps | `d811856` |
+| 2 | Readiness rewarded skipping feedback | ✅ Done, both apps | `13d5593`, `8d37091` |
+| 3 | "Needed on remaining" not bounded | ✅ Done, both apps | `b24201a` |
+| 4 | Weights not checked | ✅ Done, both apps | `a3db2cf` |
+| 5 | Web used the UTC date | ✅ Done | `69cdd5b` |
+| 6 | Weak invite codes that never expired | ✅ Done, rules deployed | `3b3ab25`, `3503645`, `810d3d8`, `0adb5f5` |
+| 7 | Teaching feedback guarded by obscurity | ✅ Done, rules deployed | `85ea6f2` |
+| 8 | Feedback never reached a late supervisor | ✅ Done, rules deployed; phone check pending | `83ace37` |
+| 9 | Own reschedule requests could be approved | ✅ Done, rules deployed; phone check pending | `227b53b` |
+| 10 | Deleting a workspace left its data behind | ◐ Partly: apps cannot delete one; deletion by hand; server function later | `feea085` |
+| 11 | `javascript:` links | ✅ Done | `6cba8a0` |
+| 12 | Approving on the web did not move the session | ✅ Done, rules deployed; phone check pending | `03b2e25` |
+| 13 | No push notifications | ⏳ Later phase | — |
+| 14 | Offline claimed but not built | ◐ Partly: claims corrected; real offline saving later | `9a0c334` |
+| 15 | Nothing could be deleted | ✅ Done, web portal | `f83e617`, `15bb44b`, `d96cf48`, `64243c2`, `57859de` |
+| 16 | A score could not be cleared | ✅ Done, both apps | `bc3d9ef` |
+| 17 | Rules tests could not run | ✅ Done (75 tests) | `3d2c752` |
+| 18 | Member sync did not scale | ✅ Done, both apps | `cb4f847` |
+| 19 | Calculations written twice | ⏳ Architecture; tests on both sides keep the copies matched | — |
+| 20 | Errors thrown away silently | ✅ Done | `d422a4e` |
+| 21 | Backdated times; client-written feedback totals | ✅ Done, rules deployed | `d509a06` |
+| 22 | An account with no role treated as a student | ✅ Done on the web; Android later | `2d58a4a` |
+
+Also done, outside the list: no two courses in the same semester may share a code or a title (`dfe5646`).
+
+**Still open** (details under each item):
+- **Group E** at the end of the list: items 23–31, found in the handover check.
+- 10: a server function to delete a workspace, so it no longer has to be done by hand.
+- 13: notifications.
+- 14: real offline saving.
+- 15: the weekly plan's "last updated" time; a recycle bin (planned feature).
+- 19: one copy of the calculations instead of two.
+- 21: decide what the teacher sees in a month with only one feedback response.
+- 22: the Android app still treats an account with no seat as a student.
+- **Check on a real phone** (last section): four checks waiting until the app can run on a phone.
+
+---
+
 ## Group A — Produces wrong answers
 
 These are the dangerous ones. The app does not fail; it reports something confident and incorrect.
@@ -22,6 +66,8 @@ The function splits graded assessments into "during incident periods" and "clean
 Verified by running it: grades falling from 93% to 29% alongside three logged incidents still returns *"Attendance does NOT predict grade drop here."* Perfect grades with the same three incidents return the identical verdict.
 
 **Fix:** for each assessment, look at its own `date` and count the non-voided incidents whose `occurredAtMs` falls in a window before that date (14 days is what the code comment intends). Put the assessment in the "with incidents" bucket only if that count is above zero. Require a minimum of two assessments in *each* bucket before reporting any verdict, and say plainly when there isn't enough data instead of defaulting to "no link".
+
+**Status (8 December 2026): done in both apps.** Each graded assessment is now compared with the non-voided incidents in the 14 days before its own date. At least two assessments are needed in each group; otherwise the verdict is "Not enough data to tell yet". A gap under 5 points is reported as "No clear link". Tested in `TutorAnalyticsTest.kt` and `web/analytics.test.js`.
 
 ### 2. Exam readiness rewards the student for not giving feedback
 
@@ -40,6 +86,8 @@ Readiness goes *down* when the student tells the truth. A student who stops resp
 
 **Fix:** drop the unrated weight to 0.5 or lower — it must sit at or below "partial". Better: report readiness as two numbers, "covered and rated" versus "covered but unrated", so unrated material is visible rather than silently scored.
 
+**Status (8 December 2026): done in both apps.** A covered topic the student has not rated counts 0.5 (part A), and the course shows how many covered topics are still unrated (part B).
+
 ### 3. "What you need on the remaining assessments" is not bounded
 
 **Files:** same two files, `requiredAverageOnRemaining`
@@ -48,6 +96,8 @@ With a 10% midterm at 70% weight and a 90% target, it reports **276.7%** with no
 
 **Fix:** when the required average exceeds 100, show that the target is no longer attainable and give the highest still-reachable final grade instead. When it is below zero, say the target is already secured.
 
+**Status (9 December 2026): done in both apps.** Above 100% the course shows "Out of reach" with the best final grade still possible; at 0% or below it shows "Secured".
+
 ### 4. No check that assessment weights add up
 
 **Files:** same two files
@@ -55,6 +105,8 @@ With a 10% midterm at 70% weight and a 90% target, it reports **276.7%** with no
 The code uses `max(sum of weights, 100)`, which silently absorbs a typo — entering 10 instead of 100 produces plausible-looking but wrong standings.
 
 **Fix:** show the current total of entered weights next to the course, and warn when it is not 100. Do not silently correct it.
+
+**Status (10 December 2026): done in both apps.** The total of the entered weights is shown next to the course, with a warning when it is not 100% (rounding such as 33.3 + 33.3 + 33.4 counts as 100).
 
 ### 5. The web portal and the Android app disagree about today's date
 
@@ -65,6 +117,8 @@ The web uses `new Date().toISOString().slice(0,10)`, which is the **UTC** date. 
 `web/session-log.js` is inconsistent with itself: one helper parses a date-time as local, another combines a UTC date string with a local time.
 
 **Fix:** write one local-date helper that builds the string from `getFullYear()`, `getMonth()`, `getDate()`, and use it everywhere in the web code. Never use `toISOString()` for a calendar date.
+
+**Status (10 December 2026): done.** `web/dates.js` has one helper, `todayLocalIso()`, which builds the date from the device's own calendar; the web code uses it everywhere instead of `toISOString()`.
 
 ---
 
@@ -80,6 +134,8 @@ Worse: the rules do not require the invite at all to join. Claiming an empty stu
 
 **Fix:** generate at least 10 random characters using a cryptographic random source (`SecureRandom` on Android, `crypto.getRandomValues` in the browser, not `Math.random`). Store an `expiresAt` on the invite and have the rules reject reads after it. Delete the invite document as part of redemption.
 
+**Status (10 December 2026): done; rules deployed.** Codes are a prefix (`STU` or `SUP`) plus 10 characters from each app's secure random source. An invite expires after 7 days and is deleted when used, and the rules refuse to fill a seat without a valid, unexpired invite for that workspace. The teacher can replace a code at any time ("New code").
+
 ### 7. Confidential teaching feedback is protected only by unguessable document IDs
 
 **Files:** `firestore.rules`, `teaching_feedback` block
@@ -90,6 +146,8 @@ This is the one piece of data the specification says the teacher must never see,
 
 **Fix:** in the `teaching_feedback` update rule, require that the incoming `supervisorUid` matches the supervisor recorded on the parent assignment document. Add a test that a teacher attempting this is rejected.
 
+**Status (10 December 2026): done; rules deployed.** New feedback must name the workspace's real supervisor, and the teacher cannot change feedback at all. Tested, including the attack described above.
+
 ### 8. Teaching-feedback backfill queries a field the rules forbid
 
 **File:** `web/app.js`, around line 233
@@ -98,6 +156,8 @@ When a supervisor joins late, the portal tries to backfill existing feedback rec
 
 **Fix:** this backfill cannot work from the teacher's client by design, and should not. Either have the student's client perform it, or stamp the supervisor onto feedback at write time. Remove the silent failure either way.
 
+**Status (10 December 2026): done; rules deployed; not yet tried on a phone.** The teacher's backfill and its silent `catch` were removed. The student's app now adds a late-joining supervisor to the student's own earlier feedback (`catchUpFeedbackForSupervisor`), and the rules allow only that change.
+
 ### 9. Either party can approve their own reschedule request
 
 **File:** `firestore.rules`, `reschedule_requests` update rule
@@ -105,6 +165,8 @@ When a supervisor joins late, the portal tries to backfill existing feedback rec
 The rule permits the teacher *or* the student to set any state, including `approved`. Neither client blocks it.
 
 **Fix:** require that a move to `approved`, `declined`, or `counter_proposed` is made by someone who is **not** the `requesterUid`.
+
+**Status (10 December 2026): done; rules deployed; not yet tried on a phone.** Whoever acted last (the requester, or whoever made the last counter-proposal, recorded in `lastActorUid`) cannot answer; the other person approves, declines or counter-proposes, and the supervisor cannot answer at all. Both apps hide the answer buttons from the person who must wait.
 
 ### 10. Deleting an assignment leaves all of its data behind
 
@@ -126,6 +188,8 @@ Links are escaped for HTML but the URL scheme is not checked.
 
 **Fix:** before rendering, confirm the URL begins with `https://`; otherwise show it as plain text.
 
+**Status (10 December 2026): done.** A material link is clickable only when it starts with `https://`; anything else is shown as plain text.
+
 ---
 
 ## Group C — Features that do not work as specified
@@ -139,6 +203,8 @@ Android updates the planned session's date and time on approval. The web only fl
 Separately, the Android path performs two writes with no transaction, so a partial failure leaves a request marked approved against a session that never moved.
 
 **Fix:** make the web do what Android does. Then convert both to a single batched write so the two documents cannot disagree.
+
+**Status (10 December 2026): done; rules deployed; not yet tried on a phone.** On both apps, approving marks the request approved and moves the session to the agreed time (the counter-proposal if there is one) in one batched save. The rules let the student move a session only through a request he is approving in that same save.
 
 ### 13. There are no push notifications anywhere
 
@@ -199,6 +265,8 @@ They also only test *reads*. The write path in item 7 is untested, which is why 
 
 **Fix:** add a `package.json` with the test dependency and a script that starts the Firestore emulator and runs the suite. Then add a failing test for item 7 and fix the rule until it passes. Run these before every rules change.
 
+**Status (10 December 2026): done.** `package.json` declares the test tools, and `npm.cmd run test:rules` starts the emulator and runs the suite. It now has 75 tests, including the write paths for fixes 6–10, 12, 15, 16, 18 and 21. Run them before every rules change; all must pass.
+
 ### 18. Member synchronisation does not scale
 
 **Files:** `TutorRepository.kt` (`syncMemberUidsAcrossAssignment`), `web/app.js` (same function)
@@ -248,6 +316,89 @@ The fallback returns `["student"]`. The database rules would block the data anyw
 **Fix:** return an empty list and display "you do not have access to this assignment".
 
 **Status (10 December 2026): done on the web; Android still to do.** The web portal now shows "You do not have access to this workspace", keeping the workspace picker, New / Join and Sign out. The Android app (`TutorViewModel.kt`, where the role list is built) still falls back to student; its error screen has no way to switch workspace, so doing it there needs a small redesign of that screen first.
+
+---
+
+## Group E — Found in the handover check (10 December 2026)
+
+A full check before handing the project over: all 75 rules tests, the 20 Android unit tests and the 16 calculation cases (run against both copies) pass, and no secrets, silent errors or unescaped page output were found. These are the problems it turned up. None is fixed yet. Each is written, like the items above, so it can be handed to Claude Code on its own.
+
+### 23. The comprehension check can use an old rating instead of the latest
+
+**Files:** `web/analytics.js` and `TutorAnalytics.kt` (`computeCourseStandings`, the `latestCompByTopic` lookup)
+
+When an assessment scores under 70%, the app looks up how the student rated each topic it covered, and warns "may be overestimating" (rated Understood) or "revisit" (rated Unclear). It is meant to use the latest rating, but it keeps whichever rating comes last in the list, and neither app sorts that list. Firestore returns records in document-ID order, which is effectively random.
+
+Shown by running it: the same two ratings of one topic, an older "Unclear" and a newer "Understood", give opposite warnings depending only on their order.
+
+**Fix:** for each topic, use the rating with the newest `createdAt`. Make the same change in both files (the calculations exist twice), and add a test to `TutorAnalyticsTest.kt` and `web/analytics.test.js` that gives the same answer whichever order the ratings come in.
+
+### 24. The web portal cannot ask to move a session
+
+**Files:** `web/app.js` (Reschedule tab); compare `createRescheduleRequest` in `TutorRepository.kt` and the request dialog in `FeedbackAndScheduleScreen.kt`
+
+On Android, the teacher and the student can ask to move a session. On the web nobody can: the web can only answer requests. The specification says either party may start a request (5.6) and that no teacher feature may exist only in the app (section 3).
+
+**Fix:** add an "ask to move a session" form to the web that writes the request exactly as `createRescheduleRequest` does. The database rules already allow it.
+
+### 25. On the web, a session's start time cannot be corrected
+
+**Files:** `web/session-log.js` (the history list's duration buttons); compare the timestamp dialog in `PlanAndTodayScreen.kt`
+
+The specification says timestamps must be editable after the fact (5.2). The web can only change a saved session's length (its end time). Android can also move its start time ("Adjust start by minutes").
+
+**Fix:** add a start-time correction to the web history list, like Android's.
+
+### 26. Escalation evidence ignores ageing and leaves out when the student was spoken to
+
+**Files:** `web/app.js` (`form-escalation`), `FeedbackAndScheduleScreen.kt` (escalation dialog)
+
+- Both apps attach every incident that is not voided, including ones older than the ageing window. The specification says old incidents stop counting ("a rough patch in October should not follow the student into December", 5.4).
+- The specification says the case includes "the date he was spoken to". Both apps attach the check-in's note but not its date.
+- The web attaches the note of an arbitrary check-in, because its list is not sorted (see 29). Android uses the latest.
+
+**Fix:** the owner decides whether incidents older than the ageing window belong in the evidence (the specification suggests not). Attach the date and note of the latest check-in. Same change in both apps.
+
+### 27. The supervisor can read check-ins without an escalation — decision needed
+
+**Files:** `firestore.rules` (`check_ins`); the member lists written by both apps (`form-checkin` in `web/app.js`, `logCheckIn` in `TutorRepository.kt`) and the member sync (fix 18)
+
+Check-ins (the teacher's note that he spoke to the student about a pattern) are visible to the teacher and the supervisor. The visibility matrix (specification, section 6) does not mention check-ins. Incidents are teacher and student only and reach the supervisor only through an escalation, but a check-in already tells the supervisor that a pattern exists.
+
+**Fix:** the owner decides who should see check-ins before an escalation. If that changes, update the rules, both apps' member lists and the member sync, add tests, and deploy.
+
+### 28. No test locks in that incidents are hidden from the supervisor
+
+**File:** `firestore.test.js`
+
+The rules do hide incidents from the supervisor, but the "Visibility matrix" test covers behaviour notes, escalations and teaching feedback only. A later change could expose incidents without any test failing.
+
+**Fix:** add tests that the supervisor cannot list or read incidents (and check-ins, once 27 is decided). This protects the visibility model during any rewrite.
+
+### 29. The web shows several lists in random order
+
+**File:** `web/app.js`
+
+Firestore returns records in document-ID order, which is effectively random, unless the app sorts them. The web shows behaviour notes, incidents, escalations, teaching feedback and monthly summaries unsorted; Android sorts them newest first. For the same reason, a new check-in's "related incidents" (`form-checkin`) are the first five in that random order, not the latest five.
+
+**Fix:** sort newest first before showing or picking, as Android does (by `occurredAtMs`, or `createdAt` where there is no occurred time).
+
+### 30. A new member sees older records only after the teacher next opens the workspace
+
+**Files:** `syncMemberUidsAcrossAssignment` in `web/app.js` and `TutorRepository.kt`
+
+Who may see a record is stored on the record itself (`memberUids`). When a student or supervisor joins, only the teacher's app may add them to the existing records, and it does so each time the teacher opens the workspace. Until then, the new member sees the workspace but not its earlier courses, plans or sessions.
+
+**Fix:** for now, after someone joins, the teacher opens the workspace once (web or phone). Longer term: a server function that runs when someone joins.
+
+### 31. Housekeeping
+
+- `README.md` was AI Studio's template and wrong for this project (it asked for a Gemini key the app does not use). Replaced at handover; the original is kept in `docs/ai-studio-original-readme.md`.
+- `.env.example` and `metadata.json` are AI Studio leftovers that mention Gemini. The app does not use Gemini. Kept; harmless.
+- `firebase-blueprint.json` is AI Studio's original data model and is out of date: it lacks `expiresAt` (invites, fix 6), `joinInviteCode` (workspaces, fix 6), `lastActorUid` (reschedule requests, fix 9) and `rescheduleRequestId` (planned sessions, fix 12). The rules are the source of truth; `docs/data-model.md` describes the current model.
+- There are no Gradle wrapper scripts (`gradlew`, `gradlew.bat`), so the Android app is built from Android Studio. Adding them (for the same Gradle version, 9.3.1) would allow command-line builds and automatic checks on GitHub.
+- The web calculations had no tests of their own. `web/analytics.test.js`, added at handover, runs the same 16 cases as `TutorAnalyticsTest.kt` (`npm.cmd run test:analytics`).
+- Two tiny differences between the calculation copies: the comprehension warning puts the topic name in "double" quotes on the web and 'single' quotes on Android, and a course target grade of 0 is treated as 90 on the web but as 0 on Android.
 
 ---
 
