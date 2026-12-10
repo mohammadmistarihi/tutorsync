@@ -41,7 +41,7 @@ Every item below now has a **Status** line under its fix. This table is the summ
 Also done, outside the list: no two courses in the same semester may share a code or a title (`dfe5646`).
 
 **Still open** (details under each item):
-- **Group E** at the end of the list: items 23–32, found in the handover check. Item 23 concerns the visibility model.
+- **Group E** at the end of the list: items 23–33, found in the handover check. Item 23 concerns the visibility model.
 - 10: a server function to delete a workspace, so it no longer has to be done by hand.
 - 13: notifications.
 - 14: real offline saving.
@@ -408,6 +408,18 @@ Who may see a record is stored on the record itself (`memberUids`). When a stude
 - There are no Gradle wrapper scripts (`gradlew`, `gradlew.bat`), so the Android app is built from Android Studio. Adding them (for the same Gradle version, 9.3.1) would allow command-line builds and automatic checks on GitHub.
 - The web calculations had no tests of their own. `web/analytics.test.js`, added at handover, runs the same 16 cases as `TutorAnalyticsTest.kt` (`npm.cmd run test:analytics`).
 - Two tiny differences between the calculation copies: the comprehension warning puts the topic name in "double" quotes on the web and 'single' quotes on Android, and a course target grade of 0 is treated as 90 on the web but as 0 on Android.
+
+### 33. Member sync can fail completely in a workspace with study logs
+
+**Files:** `firestore.rules` (`study_logs`); `syncMemberUidsAcrossAssignment` in `web/app.js` and `TutorRepository.kt`
+
+Both apps' member sync (fix 18) includes `study_logs`, but the rules allow no updates to study logs. Firestore saves a batch all or nothing, so one study log that needs a new member list makes its whole batch of up to 400 updates fail, and none of the other records in that batch get the new member either. Study logs exist only in solo mode, so this hits a workspace that is or was solo when its member list changes, for example when a supervisor joins.
+
+A second difference makes it worse. Where the teacher also holds the student seat (solo mode, or "Preview Student view too"), the web builds member lists with that person twice and Android with that person once (`.distinct()`). Each app then sees the other's records as out of date and rewrites them whenever it opens the workspace. In a solo workspace with study logs, every web sync therefore fails (a red error in the console).
+
+The 75 rules tests have no study-log cases. Found while writing `docs/data-model.md`, just after the handover check.
+
+**Fix:** either let the teacher update a study log's member fields in the rules (as for the other collections: only `studentUid`, `supervisorUid` and `memberUids`, with a test), or take `study_logs` out of both sync lists. Make the web remove duplicates from member lists, as Android does.
 
 ---
 
