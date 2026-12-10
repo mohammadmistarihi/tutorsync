@@ -60,6 +60,15 @@ npx.cmd http-server web -p 8080 -c-1
 - Use `localhost`, not `127.0.0.1` — Google sign-in only allows `localhost`.
 - The local portal talks to the real Firebase database. No real student data until items 6–9 in `docs/fixes.md` are fixed.
 
+### Check the Android app (in Android Studio)
+
+Open the top project folder (`C:\ttyy\tutorsync`) in Android Studio and wait for Gradle sync to finish. Decline any offer to upgrade Gradle, the Android Gradle Plugin or Kotlin.
+
+- **Does it build?** Run `app/src/test/.../ExampleUnitTest`: green arrow next to the class → Run. Running any test compiles the whole app.
+- **Are the calculations right?** Run `app/src/test/java/com/example/data/model/TutorAnalyticsTest.kt` the same way. Every test must be green. Run this after any change to `TutorAnalytics.kt`, and add a test for each new calculation case.
+- Skip `ExampleRobolectricTest`.
+- Building the full app to run on a phone needs a `debug.keystore` that is not in the project yet.
+
 ### Upload saved snapshots to GitHub
 
 ```powershell
