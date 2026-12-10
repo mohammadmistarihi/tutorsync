@@ -116,6 +116,8 @@ The specification flags Saudi PDPL compliance — under that, a deletion request
 
 **Fix:** this needs a server-side function, which is a later phase. For now, record it as a known gap and do not offer a delete button that implies the data is gone.
 
+**Status (10 December 2026): partly done, known gap remains.** The database rules now forbid any app from deleting a workspace record, so nothing can half-delete one. A real deletion request is handled by hand with the Firebase tool, which deletes the workspace and everything under it — the steps are in `CLAUDE.md`, "Fully delete a workspace". Still to do in a later phase: a server function so deletion does not depend on doing it by hand, and possibly an Archive button (the `archived` status already exists).
+
 ### 11. A Drive link starting with `javascript:` would execute
 
 **File:** `web/app.js`, around lines 1188 and 1496

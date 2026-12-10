@@ -476,7 +476,12 @@ service cloud.firestore {
                           isValidJoin(assignmentId, 'supervisor'))
                        );
 
-      allow delete: if isSignedIn() && isValidId(assignmentId) && existing().teacherUid == request.auth.uid;
+      // Fix 10: no app may delete a workspace record. Firestore does not delete
+      // what is under it, so all its data would be left behind, hidden but stored.
+      // A real deletion (e.g. a PDPL request) is done deliberately with the
+      // Firebase tool, which removes everything: see CLAUDE.md, "Fully delete a
+      // workspace". A server function will replace this later.
+      allow delete: if false;
 
       // --- COURSES ---
       match /courses/{courseId} {

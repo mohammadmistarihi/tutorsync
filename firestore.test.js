@@ -937,3 +937,17 @@ test("Reschedule: the teacher's member sync still works", async () => {
     })
   );
 });
+
+// --- Fix 10: no app may delete a workspace record (it would strand all its data) ---
+
+test("Workspace: the teacher cannot delete a workspace record from an app", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("tutoring_assignments")
+      .doc(ASSIGNMENT_ID)
+      .set(baseAssignmentPayload(new Date(Date.now() - 5000)));
+  });
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertFails(teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).delete());
+});

@@ -105,6 +105,25 @@ Editing `firestore.rules` changes nothing for real until it is deployed. Deployi
 - To undo: the Security tab keeps earlier versions, and Git has the old file.
 - The Firebase tool must be signed in once per computer: `npx.cmd firebase login`.
 
+### Fully delete a workspace (e.g. a data-deletion request under PDPL)
+
+Neither app can delete a workspace: the database rules forbid it, because Firestore would delete only the top record and leave everything under it behind (fix 10). A real deletion is done deliberately with the Firebase tool, which removes the workspace **and everything under it**. It ignores the database rules because it acts with your owner access.
+
+**Assume this cannot be undone.** Do it only for a real request, and keep a note of who asked and when.
+
+1. Find the workspace's ID: Firebase website → Firestore Database → `ai-studio-android-tutorsyn-…` database → **Data** → `tutoring_assignments` → click the workspace and check its `title`, `teacherName` and `studentName`. The ID is the long name of the document at the top.
+2. Delete it and everything under it (replace `WORKSPACE_ID`). It lists what it will delete and asks you to confirm; type `y` only if the path is right:
+
+   ```powershell
+   npx.cmd firebase firestore:delete tutoring_assignments/WORKSPACE_ID --recursive --database ai-studio-android-tutorsyn-8a71fca2-7562-4d18-8b8d-db8c64094061 --project gen-lang-client-0140437376
+   ```
+
+3. Delete any leftover invites for it: **Data** → `assignment_invites` → delete each document whose `assignmentId` is that ID (⋮ menu → Delete document). They hold the workspace title and teacher's name.
+4. Check on the **Data** tab that the workspace is gone.
+
+- Never add `--force` (skips the confirmation) or `--all-collections` (deletes the whole database).
+- To hide a finished workspace without deleting it, the data already has an `archived` status; an Archive button is a possible later feature.
+
 ### Upload saved snapshots to GitHub
 
 ```powershell
