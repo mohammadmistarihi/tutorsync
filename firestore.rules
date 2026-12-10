@@ -67,6 +67,26 @@ service cloud.firestore {
              parentAssignment(assignmentId).studentUid == request.auth.uid;
     }
 
+    function invitePath(code) {
+      return /databases/$(database)/documents/assignment_invites/$(code);
+    }
+
+    // Claiming an empty seat must spend a valid invite in the same batch:
+    // the invite named in joinInviteCode must exist, belong to this assignment
+    // and this seat, not be expired, and be deleted by the same save.
+    // The joiner may only add themselves to memberUids, never remove anyone.
+    function isValidJoin(assignmentId, role) {
+      let code = incoming().joinInviteCode;
+      return isValidId(code) &&
+             exists(invitePath(code)) &&
+             get(invitePath(code)).data.assignmentId == assignmentId &&
+             get(invitePath(code)).data.role == role &&
+             get(invitePath(code)).data.expiresAt > request.time &&
+             !existsAfter(invitePath(code)) &&
+             incoming().memberUids.hasAll(existing().memberUids) &&
+             incoming().memberUids.size() == existing().memberUids.size() + 1;
+    }
+
     function isParentMember(assignmentId) {
       return exists(/databases/$(database)/documents/tutoring_assignments/$(assignmentId)) &&
              (request.auth.uid in parentAssignment(assignmentId).memberUids);
@@ -356,17 +376,34 @@ service cloud.firestore {
     }
 
     // --- INVITE CODES (Get-only by exact code, no listing) ---
+    // Invites expire (at most 7 days ahead; the rule allows 8 so a slightly fast
+    // device clock is not refused), only the assignment's teacher can create
+    // them, and they are deleted when used to join (see isValidJoin).
     match /assignment_invites/{inviteCode} {
-      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow get: if isSignedIn() && isValidId(inviteCode) && existing().expiresAt > request.time;
       allow list: if false;
       allow create: if isSignedIn() &&
                        isValidId(inviteCode) &&
                        incoming().createdByUid == request.auth.uid &&
-                       incoming().keys().hasAll(['assignmentId', 'role', 'assignmentTitle', 'teacherName', 'createdByUid', 'createdAt']) &&
-                       incoming().keys().hasOnly(['assignmentId', 'role', 'assignmentTitle', 'teacherName', 'createdByUid', 'createdAt']) &&
+                       incoming().keys().hasAll(['assignmentId', 'role', 'assignmentTitle', 'teacherName', 'createdByUid', 'createdAt', 'expiresAt']) &&
+                       incoming().keys().hasOnly(['assignmentId', 'role', 'assignmentTitle', 'teacherName', 'createdByUid', 'createdAt', 'expiresAt']) &&
                        isValidTimestamp(incoming().createdAt) &&
-                       isValidInvite(incoming());
-      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().createdByUid == request.auth.uid;
+                       incoming().expiresAt is timestamp &&
+                       incoming().expiresAt > request.time &&
+                       incoming().expiresAt <= request.time + duration.value(8, 'd') &&
+                       isValidInvite(incoming()) &&
+                       isParentTeacher(incoming().assignmentId);
+      // The teacher who made it can delete it; so can the person spending it
+      // to claim its (previously empty) seat, in the same batch as the claim.
+      allow delete: if isSignedIn() && isValidId(inviteCode) && (
+                       existing().createdByUid == request.auth.uid ||
+                       (existing().role == 'student' &&
+                        parentAssignment(existing().assignmentId).studentUid == '' &&
+                        getAfter(/databases/$(database)/documents/tutoring_assignments/$(existing().assignmentId)).data.studentUid == request.auth.uid) ||
+                       (existing().role == 'supervisor' &&
+                        parentAssignment(existing().assignmentId).supervisorUid == '' &&
+                        getAfter(/databases/$(database)/documents/tutoring_assignments/$(existing().assignmentId)).data.supervisorUid == request.auth.uid)
+                     );
     }
 
     // --- TUTORING ASSIGNMENTS ---
@@ -407,11 +444,13 @@ service cloud.firestore {
                          (existing().studentUid == '' &&
                           incoming().studentUid == request.auth.uid &&
                           request.auth.uid in incoming().memberUids &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['studentUid', 'studentName', 'memberUids', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['studentUid', 'studentName', 'memberUids', 'updatedAt', 'joinInviteCode']) &&
+                          isValidJoin(assignmentId, 'student')) ||
                          (existing().supervisorUid == '' &&
                           incoming().supervisorUid == request.auth.uid &&
                           request.auth.uid in incoming().memberUids &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['supervisorUid', 'supervisorName', 'memberUids', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['supervisorUid', 'supervisorName', 'memberUids', 'updatedAt', 'joinInviteCode']) &&
+                          isValidJoin(assignmentId, 'supervisor'))
                        );
 
       allow delete: if isSignedIn() && isValidId(assignmentId) && existing().teacherUid == request.auth.uid;

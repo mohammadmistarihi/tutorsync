@@ -162,45 +162,181 @@ test("Outsider cannot read or write assignment or courses", async () => {
   );
 });
 
-test("Invite join flow: student can look up invite by exact code and claim empty studentUid", async () => {
+// ---------- Invites and joining (fix 6, step 6b) ----------
+// Joining an assignment must spend a valid invite: the seat claim and the
+// deletion of the invite happen in one batch, or the database refuses both.
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const STU_CODE = "STUAAAAAAAAAA";
+const SUP_CODE = "SUPBBBBBBBBBB";
+const OTHER_ASSIGNMENT_ID = "assign_other";
+
+function invitePayload(overrides = {}) {
+  return {
+    assignmentId: ASSIGNMENT_ID,
+    role: "student",
+    assignmentTitle: "Physics & Calculus",
+    teacherName: "Dr. Tariq",
+    createdByUid: TEACHER_UID,
+    createdAt: new Date(Date.now() - 5000),
+    expiresAt: new Date(Date.now() + 7 * DAY_MS),
+    ...overrides,
+  };
+}
+
+// An assignment with empty student and supervisor seats, plus invites for both.
+async function seedOpenAssignmentWithInvites(inviteOverrides = {}) {
   const past = new Date(Date.now() - 5000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await db
-      .collection("tutoring_assignments")
-      .doc(ASSIGNMENT_ID)
-      .set({
-        ...baseAssignmentPayload(past),
-        studentUid: "",
-        studentName: "",
-        memberUids: [TEACHER_UID],
-      });
-    await db.collection("assignment_invites").doc("STU12345").set({
-      assignmentId: ASSIGNMENT_ID,
-      role: "student",
-      assignmentTitle: "Physics & Calculus",
-      teacherName: "Dr. Tariq",
-      createdByUid: TEACHER_UID,
-      createdAt: past,
+    await db.collection("tutoring_assignments").doc(ASSIGNMENT_ID).set({
+      ...baseAssignmentPayload(past),
+      studentUid: "",
+      studentName: "",
+      supervisorUid: "",
+      supervisorName: "",
+      memberUids: [TEACHER_UID],
     });
+    await db.collection("assignment_invites").doc(STU_CODE).set(invitePayload(inviteOverrides));
+    await db
+      .collection("assignment_invites")
+      .doc(SUP_CODE)
+      .set(invitePayload({ role: "supervisor", ...inviteOverrides }));
   });
+}
 
+function studentClaim(code, overrides = {}) {
+  return {
+    studentUid: STUDENT_UID,
+    studentName: "Zaid",
+    memberUids: [TEACHER_UID, STUDENT_UID],
+    joinInviteCode: code,
+    updatedAt: new Date(Date.now() - 1000),
+    ...overrides,
+  };
+}
+
+// The way the apps join: claim the seat and delete the invite in one batch.
+function joinBatch(db, code, claim = studentClaim(code)) {
+  const batch = db.batch();
+  batch.update(db.collection("tutoring_assignments").doc(ASSIGNMENT_ID), claim);
+  batch.delete(db.collection("assignment_invites").doc(code));
+  return batch.commit();
+}
+
+test("Invites: student can look up a valid invite by exact code, but cannot list invites", async () => {
+  await seedOpenAssignmentWithInvites();
   const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
-  await assertSucceeds(
-    studentDb.collection("assignment_invites").doc("STU12345").get()
-  );
+  await assertSucceeds(studentDb.collection("assignment_invites").doc(STU_CODE).get());
   await assertFails(studentDb.collection("assignment_invites").get());
+});
 
+test("Invites: an expired invite cannot be looked up", async () => {
+  await seedOpenAssignmentWithInvites({ expiresAt: new Date(Date.now() - 1000) });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(studentDb.collection("assignment_invites").doc(STU_CODE).get());
+});
+
+test("Joining: student joins with a valid invite and it is used up", async () => {
+  await seedOpenAssignmentWithInvites();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(joinBatch(studentDb, STU_CODE));
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const invite = await db.collection("assignment_invites").doc(STU_CODE).get();
+    const assignment = await db.collection("tutoring_assignments").doc(ASSIGNMENT_ID).get();
+    if (invite.exists) throw new Error("Invite should have been deleted");
+    if (assignment.data().studentUid !== STUDENT_UID) throw new Error("Student should hold the seat");
+  });
+});
+
+test("Joining: supervisor joins with a valid supervisor invite", async () => {
+  await seedOpenAssignmentWithInvites();
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();
   await assertSucceeds(
-    studentDb
-      .collection("tutoring_assignments")
-      .doc(ASSIGNMENT_ID)
-      .update({
-        studentUid: STUDENT_UID,
-        studentName: "Zaid",
-        memberUids: [TEACHER_UID, STUDENT_UID],
-        updatedAt: new Date(Date.now() - 1000),
-      })
+    joinBatch(supervisorDb, SUP_CODE, {
+      supervisorUid: SUPERVISOR_UID,
+      supervisorName: "Dean Kareem",
+      memberUids: [TEACHER_UID, SUPERVISOR_UID],
+      joinInviteCode: SUP_CODE,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Joining: claiming a seat without any invite is refused", async () => {
+  await seedOpenAssignmentWithInvites();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  const { joinInviteCode, ...claimWithoutCode } = studentClaim(STU_CODE);
+  await assertFails(
+    studentDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).update(claimWithoutCode)
+  );
+});
+
+test("Joining: naming an invite but not deleting it is refused", async () => {
+  await seedOpenAssignmentWithInvites();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    studentDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).update(studentClaim(STU_CODE))
+  );
+});
+
+test("Joining: an expired invite is refused", async () => {
+  await seedOpenAssignmentWithInvites({ expiresAt: new Date(Date.now() - 1000) });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(joinBatch(studentDb, STU_CODE));
+});
+
+test("Joining: a supervisor invite cannot claim the student seat", async () => {
+  await seedOpenAssignmentWithInvites();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(joinBatch(studentDb, SUP_CODE, studentClaim(SUP_CODE)));
+});
+
+test("Joining: an invite for a different assignment is refused", async () => {
+  await seedOpenAssignmentWithInvites({ assignmentId: OTHER_ASSIGNMENT_ID });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(joinBatch(studentDb, STU_CODE));
+});
+
+test("Joining: the joiner cannot remove the teacher from the member list", async () => {
+  await seedOpenAssignmentWithInvites();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    joinBatch(studentDb, STU_CODE, studentClaim(STU_CODE, { memberUids: [STUDENT_UID] }))
+  );
+});
+
+test("Creating invites: teacher can create a 7-day invite for their own assignment, not a 30-day one", async () => {
+  await seedOpenAssignmentWithInvites();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertSucceeds(
+    teacherDb.collection("assignment_invites").doc("STUCCCCCCCCCC").set(invitePayload())
+  );
+  await assertFails(
+    teacherDb
+      .collection("assignment_invites")
+      .doc("STUDDDDDDDDDD")
+      .set(invitePayload({ expiresAt: new Date(Date.now() + 30 * DAY_MS) }))
+  );
+});
+
+test("Creating invites: an invite with no expiry is refused", async () => {
+  await seedOpenAssignmentWithInvites();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const { expiresAt, ...noExpiry } = invitePayload();
+  await assertFails(teacherDb.collection("assignment_invites").doc("STUEEEEEEEEEE").set(noExpiry));
+});
+
+test("Creating invites: an outsider cannot create an invite for someone else's assignment", async () => {
+  await seedOpenAssignmentWithInvites();
+  const outsiderDb = testEnv.authenticatedContext(OUTSIDER_UID).firestore();
+  await assertFails(
+    outsiderDb
+      .collection("assignment_invites")
+      .doc("STUFFFFFFFFFF")
+      .set(invitePayload({ createdByUid: OUTSIDER_UID }))
   );
 });
 
