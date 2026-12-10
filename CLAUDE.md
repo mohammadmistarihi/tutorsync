@@ -99,7 +99,7 @@ Editing `firestore.rules` changes nothing for real until it is deployed. Deployi
    npx.cmd firebase deploy --only firestore:rules --project gen-lang-client-0140437376
    ```
 
-5. Check on the Security tab that the new rules are there, then try the changed behaviour in the portal.
+5. Check on the Security tab that the new rules are there (press F5 first), then try the changed behaviour in the portal. To search the rules, click inside the rules text and then press Ctrl+F, so the editor's own search box opens: the browser's search only finds the part of the text currently on screen.
 
 - If the apps must change to work with the new rules, update and commit the apps first, then deploy straight away.
 - To undo: the Security tab keeps earlier versions, and Git has the old file.
