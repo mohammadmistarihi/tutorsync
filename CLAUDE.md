@@ -69,6 +69,18 @@ Open the top project folder (`C:\ttyy\tutorsync`) in Android Studio and wait for
 - Skip `ExampleRobolectricTest`.
 - Building the full app to run on a phone needs a `debug.keystore` that is not in the project yet.
 
+### Test the database rules
+
+Runs `firestore.test.js` against a local pretend copy of the database (the Firestore emulator). Never touches the real database. Needs Java (Temurin JDK) installed.
+
+```powershell
+npm.cmd run test:rules
+```
+
+- Run before and after every change to `firestore.rules`. Every test must pass (`fail 0` at the end).
+- `PERMISSION_DENIED` lines in the output are normal: they come from tests that check something is correctly refused.
+- First time on a new computer: run `npm.cmd install` first to download the tools into `node_modules`.
+
 ### Upload saved snapshots to GitHub
 
 ```powershell
