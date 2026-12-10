@@ -90,7 +90,7 @@ test("Teacher can create, list with memberUids filter, and update assignment; un
     teacherDb
       .collection("tutoring_assignments")
       .doc(ASSIGNMENT_ID)
-      .set(baseAssignmentPayload(past))
+      .set({ ...baseAssignmentPayload(past), createdAt: serverTime() })
   );
 
   await assertSucceeds(
@@ -178,7 +178,7 @@ function invitePayload(overrides = {}) {
     assignmentTitle: "Physics & Calculus",
     teacherName: "Dr. Tariq",
     createdByUid: TEACHER_UID,
-    createdAt: new Date(Date.now() - 5000),
+    createdAt: serverTime(),
     expiresAt: new Date(Date.now() + 7 * DAY_MS),
     ...overrides,
   };
@@ -567,7 +567,7 @@ test("Academic workflow: courses, topics, assessments, plans, sessions, reschedu
     teacherDb
       .collection("tutoring_assignments")
       .doc(ASSIGNMENT_ID)
-      .set(baseAssignmentPayload(past))
+      .set({ ...baseAssignmentPayload(past), createdAt: serverTime() })
   );
 
   const tRef = teacherDb
@@ -589,7 +589,7 @@ test("Academic workflow: courses, topics, assessments, plans, sessions, reschedu
       studentUid: STUDENT_UID,
       supervisorUid: SUPERVISOR_UID,
       memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
-      createdAt: past,
+      createdAt: serverTime(),
       updatedAt: past,
     })
   );
@@ -603,7 +603,7 @@ test("Academic workflow: courses, topics, assessments, plans, sessions, reschedu
       semester: "Fall",
       teacherUid: TEACHER_UID,
       memberUids: [TEACHER_UID],
-      createdAt: past,
+      createdAt: serverTime(),
       updatedAt: past,
     })
   );
@@ -620,7 +620,7 @@ test("Academic workflow: courses, topics, assessments, plans, sessions, reschedu
       studentUid: STUDENT_UID,
       supervisorUid: SUPERVISOR_UID,
       memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
-      createdAt: past,
+      createdAt: serverTime(),
       updatedAt: past,
     })
   );
@@ -646,7 +646,7 @@ test("Academic workflow: courses, topics, assessments, plans, sessions, reschedu
       studentUid: STUDENT_UID,
       supervisorUid: SUPERVISOR_UID,
       memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
-      createdAt: past,
+      createdAt: serverTime(),
       updatedAt: past,
     })
   );
@@ -670,7 +670,7 @@ test("Academic workflow: courses, topics, assessments, plans, sessions, reschedu
       teacherUid: TEACHER_UID,
       studentUid: STUDENT_UID,
       memberUids: [TEACHER_UID, STUDENT_UID],
-      createdAt: past,
+      createdAt: serverTime(),
       updatedAt: past,
     })
   );
@@ -698,7 +698,7 @@ function feedbackPayload(overrides = {}) {
     studentUid: STUDENT_UID,
     supervisorUid: SUPERVISOR_UID,
     memberUids: [STUDENT_UID, SUPERVISOR_UID],
-    createdAt: new Date(Date.now() - 5000),
+    createdAt: serverTime(),
     ...overrides,
   };
 }
@@ -1308,4 +1308,148 @@ test("Member sync: a batch of 450 member-list updates by the teacher is accepted
     });
   }
   await assertSucceeds(batch.commit());
+});
+
+// --- Fix 21: createdAt must be the server's time; only the student's app
+// writes the monthly teaching-feedback numbers ---
+
+const serverTime = () => require("firebase/compat/app").default.firestore.FieldValue.serverTimestamp();
+const increment = (n) => require("firebase/compat/app").default.firestore.FieldValue.increment(n);
+
+async function seedAssignmentOnly() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("tutoring_assignments").doc(ASSIGNMENT_ID).set(baseAssignmentPayload(new Date(Date.now() - 5000)));
+  });
+}
+
+function newCourse(createdAt) {
+  return {
+    title: "Physics",
+    code: "PHY101",
+    semester: "Fall 2026",
+    teacherUid: TEACHER_UID,
+    studentUid: STUDENT_UID,
+    supervisorUid: SUPERVISOR_UID,
+    memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    createdAt,
+    updatedAt: serverTime(),
+  };
+}
+
+test("Created time: a course created with the server's time is accepted", async () => {
+  await seedAssignmentOnly();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const ref = teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection("courses").doc("new_course");
+  await assertSucceeds(ref.set(newCourse(serverTime())));
+});
+
+test("Created time: a course backdated to last month is refused", async () => {
+  await seedAssignmentOnly();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const ref = teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection("courses").doc("new_course");
+  await assertFails(ref.set(newCourse(new Date(Date.now() - 30 * 24 * 3600 * 1000))));
+});
+
+function monthlyPayload(overrides = {}) {
+  return {
+    monthKey: "2026-12",
+    responseCount: 1,
+    paceSum: 4,
+    claritySum: 5,
+    methodSum: 3,
+    deliverySum: 4,
+    teacherUid: TEACHER_UID,
+    studentUid: STUDENT_UID,
+    supervisorUid: SUPERVISOR_UID,
+    memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    createdAt: serverTime(),
+    updatedAt: serverTime(),
+    ...overrides,
+  };
+}
+
+const monthlyRef = (db) =>
+  db.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection("teaching_feedback_monthly").doc("2026-12");
+
+async function seedMonthly() {
+  await seedAssignmentOnly();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const past = new Date(Date.now() - 5000);
+    await monthlyRef(ctx.firestore()).set({ ...monthlyPayload(), createdAt: past, updatedAt: past });
+  });
+}
+
+test("Monthly feedback: the student's app creates the month with one response", async () => {
+  await seedAssignmentOnly();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(monthlyRef(studentDb).set(monthlyPayload()));
+});
+
+test("Monthly feedback: the teacher cannot create the month", async () => {
+  await seedAssignmentOnly();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertFails(monthlyRef(teacherDb).set(monthlyPayload({ paceSum: 5, claritySum: 5, methodSum: 5, deliverySum: 5 })));
+});
+
+test("Monthly feedback: the student cannot start a month with made-up totals", async () => {
+  await seedAssignmentOnly();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(monthlyRef(studentDb).set(monthlyPayload({ responseCount: 20, paceSum: 100 })));
+});
+
+test("Monthly feedback: the student's app adds one response, as the app does it", async () => {
+  await seedMonthly();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(
+    monthlyRef(studentDb).update({
+      responseCount: increment(1),
+      paceSum: increment(3),
+      claritySum: increment(4),
+      methodSum: increment(5),
+      deliverySum: increment(1),
+      updatedAt: serverTime(),
+    })
+  );
+});
+
+test("Monthly feedback: the student cannot add several responses at once", async () => {
+  await seedMonthly();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    monthlyRef(studentDb).update({
+      responseCount: increment(5),
+      paceSum: increment(25),
+      claritySum: increment(25),
+      methodSum: increment(25),
+      deliverySum: increment(25),
+      updatedAt: serverTime(),
+    })
+  );
+});
+
+test("Monthly feedback: the teacher cannot change the numbers", async () => {
+  await seedMonthly();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertFails(
+    monthlyRef(teacherDb).update({
+      responseCount: increment(1),
+      paceSum: increment(5),
+      claritySum: increment(5),
+      methodSum: increment(5),
+      deliverySum: increment(5),
+      updatedAt: serverTime(),
+    })
+  );
+});
+
+test("Monthly feedback: the teacher can still update the member list (member sync)", async () => {
+  await seedMonthly();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertSucceeds(
+    monthlyRef(teacherDb).update({
+      studentUid: STUDENT_UID,
+      supervisorUid: SUPERVISOR_UID,
+      memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    })
+  );
 });

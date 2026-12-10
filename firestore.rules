@@ -26,6 +26,13 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
+    // Fix 21: when a record is created, createdAt must be the server's own time
+    // (both apps send FieldValue.serverTimestamp()), so it cannot be backdated.
+    // Times people may correct, such as when a session started, are other fields.
+    function isServerTime(ts) {
+      return ts == request.time;
+    }
+
     function isValidOptStr(data, key, maxLen) {
       return !((key) in data) || (data[key] is string && data[key].size() <= maxLen);
     }
@@ -410,6 +417,29 @@ service cloud.firestore {
              isValidMemberList(data);
     }
 
+    // Fix 21: monthly teaching-feedback summary (see teaching_feedback_monthly).
+    function isOneRating(n) {
+      return n is int && n >= 1 && n <= 5;
+    }
+
+    function isMonthlyOneMoreResponse() {
+      return existing().studentUid == request.auth.uid &&
+             incoming().studentUid == existing().studentUid &&
+             incoming().diff(existing()).affectedKeys()
+               .hasOnly(['responseCount', 'paceSum', 'claritySum', 'methodSum', 'deliverySum', 'updatedAt']) &&
+             isValidTimestamp(incoming().updatedAt) &&
+             incoming().responseCount == existing().responseCount + 1 &&
+             isOneRating(incoming().paceSum - existing().paceSum) &&
+             isOneRating(incoming().claritySum - existing().claritySum) &&
+             isOneRating(incoming().methodSum - existing().methodSum) &&
+             isOneRating(incoming().deliverySum - existing().deliverySum);
+    }
+
+    function isMonthlyMemberSync() {
+      return existing().teacherUid == request.auth.uid &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['studentUid', 'supervisorUid', 'memberUids']);
+    }
+
     function isValidStudyLog(data) {
       return !('id' in data) &&
              isValidStr(data, 'date', 8, 20) &&
@@ -435,7 +465,7 @@ service cloud.firestore {
                        incoming().createdByUid == request.auth.uid &&
                        incoming().keys().hasAll(['assignmentId', 'role', 'assignmentTitle', 'teacherName', 'createdByUid', 'createdAt', 'expiresAt']) &&
                        incoming().keys().hasOnly(['assignmentId', 'role', 'assignmentTitle', 'teacherName', 'createdByUid', 'createdAt', 'expiresAt']) &&
-                       isValidTimestamp(incoming().createdAt) &&
+                       isServerTime(incoming().createdAt) &&
                        incoming().expiresAt is timestamp &&
                        incoming().expiresAt > request.time &&
                        incoming().expiresAt <= request.time + duration.value(8, 'd') &&
@@ -471,7 +501,7 @@ service cloud.firestore {
                          'noShowThresholdCount', 'noShowThresholdWeeks', 'agingWeeks', 'reportStatus',
                          'descriptiveReportText', 'createdAt', 'updatedAt'
                        ]) &&
-                       isValidTimestamp(incoming().createdAt) &&
+                       isServerTime(incoming().createdAt) &&
                        isValidTimestamp(incoming().updatedAt) &&
                        isValidAssignment(incoming());
 
@@ -513,7 +543,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(courseId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(courseId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidCourse(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -531,7 +561,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(topicId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(topicId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidTopic(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -552,7 +582,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(assessmentId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(assessmentId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidAssessment(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -570,7 +600,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(planId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(planId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidWeeklyPlan(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -588,7 +618,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(sessionId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(sessionId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidPlannedSession(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -610,7 +640,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(recordId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(recordId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidSessionRecord(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -631,7 +661,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(entryId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(entryId) &&
-                         isValidTimestamp(incoming().createdAt) &&
+                         isServerTime(incoming().createdAt) &&
                          isValidComprehensionEntry(incoming()) &&
                          (incoming().studentUid == request.auth.uid || incoming().teacherUid == request.auth.uid) &&
                          isParentMember(assignmentId);
@@ -649,7 +679,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(noteId) &&
                       (existing().teacherUid == request.auth.uid || existing().studentUid == request.auth.uid);
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(noteId) &&
-                         isValidTimestamp(incoming().createdAt) &&
+                         isServerTime(incoming().createdAt) &&
                          isValidSessionNote(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -667,7 +697,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(incidentId) &&
                       (existing().teacherUid == request.auth.uid || existing().studentUid == request.auth.uid);
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(incidentId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidIncident(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -689,7 +719,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(checkInId) &&
                       (existing().teacherUid == request.auth.uid || existing().supervisorUid == request.auth.uid);
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(checkInId) &&
-                         isValidTimestamp(incoming().createdAt) &&
+                         isServerTime(incoming().createdAt) &&
                          isValidCheckIn(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -706,7 +736,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(escalationId) &&
                       (existing().teacherUid == request.auth.uid || existing().supervisorUid == request.auth.uid);
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(escalationId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidEscalation(incoming()) &&
                          incoming().teacherUid == request.auth.uid &&
                          isParentTeacher(assignmentId);
@@ -727,7 +757,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(requestId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(requestId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidRescheduleRequest(incoming()) &&
                          incoming().requesterUid == request.auth.uid &&
                          (incoming().teacherUid == request.auth.uid || incoming().studentUid == request.auth.uid) &&
@@ -752,7 +782,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(materialId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(materialId) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidMaterial(incoming()) &&
                          (incoming().teacherUid == request.auth.uid ||
                           (incoming().studentUid == request.auth.uid && incoming().folderType == 'assessments_submitted')) &&
@@ -772,7 +802,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) &&
                       (existing().studentUid == request.auth.uid || existing().supervisorUid == request.auth.uid);
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) &&
-                         isValidTimestamp(incoming().createdAt) &&
+                         isServerTime(incoming().createdAt) &&
                          isValidTeachingFeedback(incoming()) &&
                          incoming().studentUid == request.auth.uid &&
                          isParentStudent(assignmentId) &&
@@ -795,17 +825,24 @@ service cloud.firestore {
       match /teaching_feedback_monthly/{monthKey} {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(monthKey) && isAssignmentMemberData(existing());
+        // Fix 21: only the student's app writes the numbers: it starts a month
+        // with one response, and each later save adds exactly one response with
+        // ratings of 1-5. The teacher may only update the member list (member sync).
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(monthKey) &&
-                         isValidTimestamp(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
+                         isServerTime(incoming().createdAt) && isValidTimestamp(incoming().updatedAt) &&
                          isValidTeachingFeedbackMonthly(incoming()) &&
-                         (incoming().studentUid == request.auth.uid || incoming().teacherUid == request.auth.uid) &&
+                         incoming().studentUid == request.auth.uid &&
+                         incoming().teacherUid == parentAssignment(assignmentId).teacherUid &&
+                         incoming().responseCount == 1 &&
+                         isOneRating(incoming().paceSum) && isOneRating(incoming().claritySum) &&
+                         isOneRating(incoming().methodSum) && isOneRating(incoming().deliverySum) &&
                          isParentMember(assignmentId);
         allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(monthKey) &&
                          isValidTeachingFeedbackMonthly(incoming()) &&
                          incoming().monthKey == existing().monthKey &&
                          incoming().createdAt == existing().createdAt &&
-                         isValidTimestamp(incoming().updatedAt) &&
-                         (existing().studentUid == request.auth.uid || existing().teacherUid == request.auth.uid);
+                         incoming().teacherUid == existing().teacherUid &&
+                         (isMonthlyOneMoreResponse() || isMonthlyMemberSync());
       }
 
       // --- STUDY LOGS (Solo mode daily check-in) ---
@@ -813,7 +850,7 @@ service cloud.firestore {
         allow list: if isAssignmentMemberData(existing());
         allow get: if isValidId(assignmentId) && isValidId(logId) && isAssignmentMemberData(existing());
         allow create: if isSignedIn() && isValidId(assignmentId) && isValidId(logId) &&
-                         isValidTimestamp(incoming().createdAt) &&
+                         isServerTime(incoming().createdAt) &&
                          isValidStudyLog(incoming()) &&
                          incoming().userId == request.auth.uid &&
                          isParentMember(assignmentId);

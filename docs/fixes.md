@@ -235,6 +235,10 @@ Item 8 was invisible because of one of these.
 
 **Fix:** require `request.time` exactly for `createdAt` on creation. Move the aggregate calculation server-side when server functions arrive; until then, treat the teacher's monthly feedback view as advisory.
 
+**Status (10 December 2026): done.** On every create, `createdAt` must now be the server's own time (both apps already sent it that way, so they did not change). Times people may correct, such as when a session started, are separate fields and stay editable. The monthly teaching-feedback summary can now be written only by the student's app: a month starts with one response, and each later save adds exactly one response with ratings of 1–5. The teacher can only update its member list (member sync, fix 18). Moving the calculation to a server function is still the long-term answer.
+
+**Found along the way, for a decision later: a month with one response shows that session's rating.** The teacher's monthly view is meant to have no per-session attribution (specification 5.5), but when a month has a single response, its "average" is exactly how that one session was rated. A possible fix: show the teacher a month only once it has, say, 3 or more responses.
+
 ### 22. A user with no role is treated as a student
 
 **File:** `web/app.js`, `availableRoles`
@@ -268,3 +272,4 @@ Some fixes are proven by the database-rules tests but have never been tried end 
 - [ ] **Fix 8 — feedback reaches a late supervisor.** Create a Teacher–Student workspace; the student joins; the student fills in a post-session form, including teaching feedback. Only then does the supervisor join. The student opens the app once. The supervisor should now see that feedback; the teacher must not.
 - [ ] **Fix 9 / 12 — reschedule from the student's side.** The student asks to move a session. On the student's phone the request shows no Approve button. The teacher approves (web or phone): the session's date and time change at once, and the student's alarm follows the new time.
 - [ ] **Fix 12 — the teacher asks, the student approves.** The teacher asks to move a session; the student approves on the phone. The session moves. Also try a counter-proposal: the session moves to the counter date.
+- [ ] **Fix 21 — teaching feedback still saves.** The student fills in two post-session forms in the same month, with teaching feedback. Both save without an error; the teacher's monthly view shows 2 responses; the supervisor sees both individual ratings.
