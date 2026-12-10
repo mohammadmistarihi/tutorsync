@@ -79,7 +79,7 @@ fun OnboardingWorkspaceScreen(
                     OutlinedTextField(
                         value = inviteCode,
                         onValueChange = { inviteCode = it.uppercase() },
-                        label = { Text("Invite Code (e.g. STU7K2M9)") },
+                        label = { Text("Invite Code (e.g. STU7K2M9QX4PH)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()

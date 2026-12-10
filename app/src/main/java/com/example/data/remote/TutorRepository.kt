@@ -37,10 +37,10 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.random.Random
 
 class TutorRepository(
     private val db: FirebaseFirestore,
@@ -1274,13 +1274,19 @@ class TutorRepository(
         }
     }
 
-    private fun generateInviteCode(prefix: String): String {
-        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val suffix = (1..5).map { chars[Random.nextInt(chars.length)] }.joinToString("")
-        return "$prefix$suffix"
-    }
-
     companion object {
+        private val secureRandom = SecureRandom()
+
+        // Invite codes act as the password for joining an assignment, so they use
+        // the secure random source (not kotlin.random.Random) and 10 characters
+        // (32^10, about a million billion possibilities). Same rules in web/app.js.
+        // In the companion object (not private) so TutorRepositoryTest can check it.
+        internal fun generateInviteCode(prefix: String): String {
+            val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            val suffix = (1..10).map { chars[secureRandom.nextInt(chars.length)] }.joinToString("")
+            return "$prefix$suffix"
+        }
+
         fun createConfiguredFirestore(context: Context): FirebaseFirestore {
             val databaseId = context.getString(R.string.firestore_database_id)
             val instance = FirebaseFirestore.getInstance(databaseId)

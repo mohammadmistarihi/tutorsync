@@ -146,11 +146,16 @@ function formatDateTimeMs(ms) {
   return new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+// Invite codes act as the password for joining an assignment, so they use the
+// browser's secure random source (not Math.random) and 10 characters
+// (32^10, about a million billion possibilities). 256 divides evenly by 32,
+// so every character is equally likely. Same rules in TutorRepository.kt.
 function generateInviteCode(prefix) {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
   let out = prefix;
-  for (let i = 0; i < 5; i++) {
-    out += chars[Math.floor(Math.random() * chars.length)];
+  for (const b of bytes) {
+    out += chars[b % chars.length];
   }
   return out;
 }
@@ -698,7 +703,7 @@ function renderOnboarding() {
           <h3>Join via Invite Code</h3>
           <p class="muted" style="margin: 4px 0 10px;">Paste the Student or Supervisor invite code from the teacher.</p>
           <div class="row-gap">
-            <input id="join-code-input" placeholder="e.g. STU7K2M9" style="flex:1;" />
+            <input id="join-code-input" placeholder="e.g. STU7K2M9QX4PH" style="flex:1;" />
             <button id="btn-join-code" class="btn btn-outline">Join</button>
           </div>
         </div>
