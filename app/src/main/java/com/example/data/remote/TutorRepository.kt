@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.data.model.Assessment
 import com.example.data.model.CheckIn
@@ -20,6 +21,7 @@ import com.example.data.model.Topic
 import com.example.data.model.TutoringAssignment
 import com.example.data.model.WeeklyPlan
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -179,8 +181,11 @@ class TutorRepository(
             )
             docRef.set(payload).await()
 
-            // Create invite lookup tokens for non-solo modes
+            // Create invite lookup tokens for non-solo modes.
+            // Invites expire after 7 days; the database rules refuse invites without
+            // an expiry or with one further ahead. Same in web/app.js.
             if (mode != "solo") {
+                val expiresAt = Timestamp(Date(System.currentTimeMillis() + INVITE_VALID_DAYS * 24L * 60 * 60 * 1000))
                 db.collection("assignment_invites").document(studentCode).set(
                     mapOf(
                         "assignmentId" to docRef.id,
@@ -188,7 +193,8 @@ class TutorRepository(
                         "assignmentTitle" to title.trim().take(120),
                         "teacherName" to teacherName.trim().ifBlank { "Tutor" }.take(80),
                         "createdByUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "expiresAt" to expiresAt
                     )
                 ).await()
                 if (mode == "teacher_student") {
@@ -199,7 +205,8 @@ class TutorRepository(
                             "assignmentTitle" to title.trim().take(120),
                             "teacherName" to teacherName.trim().ifBlank { "Tutor" }.take(80),
                             "createdByUid" to uid,
-                            "createdAt" to FieldValue.serverTimestamp()
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "expiresAt" to expiresAt
                         )
                     ).await()
                 }
@@ -219,20 +226,33 @@ class TutorRepository(
         val invitePath = "assignment_invites/$code"
         return try {
             require(code.matches(Regex("^[A-Z0-9_\\-]+$"))) { "Invalid invite code format" }
-            val inviteSnap = db.collection("assignment_invites").document(code).get().await()
+            // The database rules refuse to say whether a wrong or expired code exists
+            // (so codes cannot be probed), so both cases arrive as a refusal.
+            val invalidCodeMessage = "This code is invalid or has expired. Ask the teacher for a new one."
+            val inviteRef = db.collection("assignment_invites").document(code)
+            val inviteSnap = try {
+                inviteRef.get().await()
+            } catch (e: FirebaseFirestoreException) {
+                Log.e("TutorRepository", "Invite lookup refused", e)
+                return Result.failure(IllegalArgumentException(invalidCodeMessage))
+            }
             if (!inviteSnap.exists()) {
-                return Result.failure(IllegalArgumentException("Invite code not found"))
+                return Result.failure(IllegalArgumentException(invalidCodeMessage))
             }
             val assignmentId = inviteSnap.getString("assignmentId") ?: ""
             val role = inviteSnap.getString("role") ?: "student"
             require(assignmentId.isNotBlank()) { "Invite is malformed" }
 
+            // Claim the seat and use up the invite in one batch: the database rules
+            // only accept a seat claim that deletes a valid invite in the same save.
+            // Same in web/app.js.
             val assignRef = db.collection("tutoring_assignments").document(assignmentId)
             val updates = if (role == "supervisor") {
                 mapOf(
                     "supervisorUid" to uid,
                     "supervisorName" to displayName.trim().take(80),
                     "memberUids" to FieldValue.arrayUnion(uid),
+                    "joinInviteCode" to code,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             } else {
@@ -240,10 +260,21 @@ class TutorRepository(
                     "studentUid" to uid,
                     "studentName" to displayName.trim().take(80),
                     "memberUids" to FieldValue.arrayUnion(uid),
+                    "joinInviteCode" to code,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             }
-            assignRef.update(updates).await()
+            val batch = db.batch()
+            batch.update(assignRef, updates)
+            batch.delete(inviteRef)
+            try {
+                batch.commit().await()
+            } catch (e: FirebaseFirestoreException) {
+                Log.e("TutorRepository", "Join refused", e)
+                return Result.failure(
+                    IllegalStateException("Could not join: the seat may already be taken, or the code was just used.")
+                )
+            }
             Result.success(assignmentId)
         } catch (e: CancellationException) {
             throw e
@@ -1275,6 +1306,7 @@ class TutorRepository(
     }
 
     companion object {
+        private const val INVITE_VALID_DAYS = 7L
         private val secureRandom = SecureRandom()
 
         // Invite codes act as the password for joining an assignment, so they use

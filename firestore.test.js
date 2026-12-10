@@ -251,6 +251,33 @@ test("Joining: student joins with a valid invite and it is used up", async () =>
   });
 });
 
+test("Joining: the exact way the apps join (arrayUnion and server time) is accepted", async () => {
+  const { FieldValue } = require("firebase/compat/app").default.firestore;
+  await seedOpenAssignmentWithInvites();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(
+    joinBatch(studentDb, STU_CODE, {
+      studentUid: STUDENT_UID,
+      studentName: "Zaid",
+      memberUids: FieldValue.arrayUnion(STUDENT_UID),
+      joinInviteCode: STU_CODE,
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+  );
+});
+
+test("Creating invites: the exact way the apps create them (server time, 7-day expiry) is accepted", async () => {
+  const { FieldValue } = require("firebase/compat/app").default.firestore;
+  await seedOpenAssignmentWithInvites();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertSucceeds(
+    teacherDb
+      .collection("assignment_invites")
+      .doc("STUGGGGGGGGGG")
+      .set(invitePayload({ createdAt: FieldValue.serverTimestamp() }))
+  );
+});
+
 test("Joining: supervisor joins with a valid supervisor invite", async () => {
   await seedOpenAssignmentWithInvites();
   const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();

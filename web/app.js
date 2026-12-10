@@ -146,6 +146,8 @@ function formatDateTimeMs(ms) {
   return new Date(ms).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+const INVITE_VALID_DAYS = 7;
+
 // Invite codes act as the password for joining an assignment, so they use the
 // browser's secure random source (not Math.random) and 10 characters
 // (32^10, about a million billion possibilities). 256 divides evenly by 32,
@@ -461,13 +463,17 @@ async function createAssignment(title, mode, studentName, linkSelfAsStudent) {
   });
 
   if (mode !== "solo") {
+    // Invites expire after 7 days; the database rules refuse invites without
+    // an expiry or with one further ahead. Same in TutorRepository.kt.
+    const expiresAt = new Date(Date.now() + INVITE_VALID_DAYS * 24 * 60 * 60 * 1000);
     await setDoc(doc(db, "assignment_invites", studentCode), {
       assignmentId: ref.id,
       role: "student",
       assignmentTitle: title.trim().slice(0, 120),
       teacherName: teacherName || "Tutor",
       createdByUid: uid,
-      createdAt: serverTimestamp()
+      createdAt: serverTimestamp(),
+      expiresAt
     });
     if (mode === "teacher_student") {
       await setDoc(doc(db, "assignment_invites", supervisorCode), {
@@ -476,7 +482,8 @@ async function createAssignment(title, mode, studentName, linkSelfAsStudent) {
         assignmentTitle: title.trim().slice(0, 120),
         teacherName: teacherName || "Tutor",
         createdByUid: uid,
-        createdAt: serverTimestamp()
+        createdAt: serverTimestamp(),
+        expiresAt
       });
     }
   }
@@ -487,27 +494,49 @@ async function createAssignment(title, mode, studentName, linkSelfAsStudent) {
 async function redeemInviteCode(codeRaw) {
   const code = codeRaw.trim().toUpperCase();
   if (!/^[A-Z0-9_-]+$/.test(code)) throw new Error("Invalid invite code format");
-  const invSnap = await getDoc(doc(db, "assignment_invites", code));
-  if (!invSnap.exists()) throw new Error("Invite code not found");
+  // The database rules refuse to say whether a wrong or expired code exists
+  // (so codes cannot be probed), so both cases arrive as a refusal.
+  const invalidCodeMessage = "This code is invalid or has expired. Ask the teacher for a new one.";
+  let invSnap;
+  try {
+    invSnap = await getDoc(doc(db, "assignment_invites", code));
+  } catch (e) {
+    console.error("Invite lookup refused:", e);
+    throw new Error(invalidCodeMessage);
+  }
+  if (!invSnap.exists()) throw new Error(invalidCodeMessage);
   const inv = invSnap.data();
   const uid = state.user.uid;
   const displayName = (state.user.displayName || "Participant").slice(0, 80);
 
+  // Claim the seat and use up the invite in one batch: the database rules
+  // only accept a seat claim that deletes a valid invite in the same save.
+  // Same in TutorRepository.kt.
   const updates =
     inv.role === "supervisor"
       ? {
           supervisorUid: uid,
           supervisorName: displayName,
           memberUids: arrayUnion(uid),
+          joinInviteCode: code,
           updatedAt: serverTimestamp()
         }
       : {
           studentUid: uid,
           studentName: displayName,
           memberUids: arrayUnion(uid),
+          joinInviteCode: code,
           updatedAt: serverTimestamp()
         };
-  await updateDoc(doc(db, "tutoring_assignments", inv.assignmentId), updates);
+  const batch = writeBatch(db);
+  batch.update(doc(db, "tutoring_assignments", inv.assignmentId), updates);
+  batch.delete(doc(db, "assignment_invites", code));
+  try {
+    await batch.commit();
+  } catch (e) {
+    console.error("Join refused:", e);
+    throw new Error("Could not join: the seat may already be taken, or the code was just used.");
+  }
   state.selectedAssignmentId = inv.assignmentId;
   toast("Joined workspace! Syncing...");
 }
