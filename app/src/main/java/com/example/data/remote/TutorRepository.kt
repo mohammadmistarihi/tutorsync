@@ -767,7 +767,9 @@ class TutorRepository(
         }
     }
 
-    // Device timestamp recorded at Start tap (works offline-first!)
+    // Device timestamp recorded at Start tap, so the time is right even if the
+    // save is sent later. Note (fix 14): like every save here, this waits for the
+    // server to confirm, so without signal the caller waits until it is back.
     suspend fun startSession(
         assignment: TutoringAssignment,
         plannedSession: PlannedSession?,

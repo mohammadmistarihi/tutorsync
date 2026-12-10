@@ -177,7 +177,8 @@ fun FeedbackAndScheduleScreen(
                 val upcomingSessions = bundle.plannedSessions.filter { it.status == "planned" }
                 SectionTitle(
                     title = "Reschedule Requests",
-                    subtitle = "Works offline — requests queue automatically until synced",
+                    // Fix 14: saves wait for the server, so be honest about offline.
+                    subtitle = "Without signal, requests are kept on this phone and sent when you're back online. The screen may wait until then.",
                     trailing = {
                         if (upcomingSessions.isNotEmpty() && !isSolo) {
                             OutlinedButton(

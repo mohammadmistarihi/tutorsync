@@ -158,6 +158,8 @@ The interface says *"Works offline — requests queue automatically until synced
 
 **Fix:** do not await the write result for confirmation. Treat the local write as success, show the queued state from Firestore's pending-writes metadata, and surface errors separately. Alternatively, remove the offline claims from the interface until this is true.
 
+**Status (10 December 2026): claims corrected, real offline saving still to do.** The two screens that overstated it (Reschedule, sign-in) now say what is true: reading works without signal (the app keeps a copy of the data, and alarms are set on the phone), but saves wait for the server. Still to do, once the app can be tried on a real phone with the signal off: stop waiting for the server on each save (52 places in `TutorRepository.kt`), show the queued state, and report errors separately.
+
 ### 15. Nothing can ever be deleted
 
 **Files:** both clients

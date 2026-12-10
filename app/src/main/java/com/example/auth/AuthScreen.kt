@@ -174,7 +174,7 @@ fun AuthScreen(
                     FeatureRow(
                         icon = Icons.Default.Sync,
                         title = "Live Web & Mobile Sync",
-                        subtitle = "Teachers plan & grade on the web or log live on Android; students stay aligned offline-first."
+                        subtitle = "Teachers plan & grade on the web or log live on Android; students see the latest plan, even without signal."
                     )
                     FeatureRow(
                         icon = Icons.Default.AlarmOn,
