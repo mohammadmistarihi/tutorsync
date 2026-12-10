@@ -225,12 +225,13 @@ export function countActiveAgedIncidents(incidents, agingWeeks, windowWeeks, cat
   return incidents.filter((i) => !i.voided && (i.occurredAtMs || 0) >= effective && categories.includes(i.category));
 }
 
-export function buildDescriptiveReportDraft(assignment, standings, records, notes, comprehensionEntries) {
+// The saved report is shown to the supervisor (Semester Deliverables), so the
+// draft must never use behaviour notes, which are for the teacher and student
+// only. It is not even given them (fix 23). Same in TutorAnalytics.kt.
+export function buildDescriptiveReportDraft(assignment, standings, records, comprehensionEntries) {
   const totalMinutes = records
     .filter((r) => (r.actualEndTimeMs || 0) > (r.actualStartTimeMs || 0))
     .reduce((sum, r) => sum + Math.floor((r.actualEndTimeMs - r.actualStartTimeMs) / 60000), 0);
-  const pos = notes.filter((n) => n.noteType === "positive").length;
-  const con = notes.filter((n) => n.noteType === "concern").length;
   const unclear = comprehensionEntries.filter((c) => c.understanding === "unclear").length;
 
   const lines = [
@@ -252,9 +253,8 @@ export function buildDescriptiveReportDraft(assignment, standings, records, note
   }
   lines.push(
     "",
-    "2. COMPREHENSION & FOCUS PATTERNS",
+    "2. COMPREHENSION",
     `- Logged comprehension signals: ${comprehensionEntries.length} entries (${unclear} flagged for revisiting).`,
-    `- Session notes logged: ${pos} positive observations, ${con} exception notes.`,
     "",
     "3. RECOMMENDED NEXT STEPS"
   );

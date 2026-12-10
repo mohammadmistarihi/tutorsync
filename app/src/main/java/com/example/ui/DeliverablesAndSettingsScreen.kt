@@ -196,7 +196,7 @@ fun DeliverablesAndSettingsScreen(
                             onClick = {
                                 reportText = TutorAnalytics.buildDescriptiveReportDraft(
                                     assignment, bundle.standings, bundle.sessionRecords,
-                                    bundle.sessionNotes, bundle.comprehensionEntries
+                                    bundle.comprehensionEntries
                                 )
                                 if (reportStatus == "not_started") reportStatus = "draft"
                             },

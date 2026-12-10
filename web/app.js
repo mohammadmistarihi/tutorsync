@@ -2552,7 +2552,6 @@ function bindLayoutEvents(assignment, role, standings) {
       assignment,
       standings,
       state.data.sessionRecords,
-      state.data.sessionNotes,
       state.data.comprehensionEntries
     );
     const ta = document.getElementById("report-textarea");

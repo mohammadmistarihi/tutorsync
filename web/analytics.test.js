@@ -1,6 +1,6 @@
 // Tests for the web copy of the analytics calculations (web/analytics.js).
 //
-// These are the same 16 example cases as the Android tests in
+// These are the same example cases as the Android tests in
 // app/src/test/java/com/example/data/model/TutorAnalyticsTest.kt, with the same
 // names, so both copies of the calculations are held to the same answers.
 // If you change a calculation, change it in both files and add the new case to
@@ -11,7 +11,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { computeCourseStandings, computeHonestCorrelation } from "./analytics.js";
+import { buildDescriptiveReportDraft, computeCourseStandings, computeHonestCorrelation } from "./analytics.js";
 
 // ---------- Helpers to build example data ----------
 
@@ -150,4 +150,14 @@ test("fix4_noAssessmentsYet_noWarning", () => {
   const s = standingForGrades(90);
   near(s.totalEnteredWeight, 0, 0.001);
   assert.equal(s.weightsNeedAttention, false);
+});
+
+// ---------- Fix 23: the report the supervisor reads never mentions behaviour notes ----------
+
+test("fix23_reportDraft_neverMentionsBehaviourNotes", () => {
+  const assignment = { title: "Fall 2026", studentName: "S", teacherName: "T", startDate: "2026-09-01" };
+  const ratings = [{ understanding: "unclear" }, { understanding: "understood" }];
+  const draft = buildDescriptiveReportDraft(assignment, [], [], ratings);
+  assert.ok(!/note|observation|exception|concern|behavio/i.test(draft), `the draft mentions behaviour:\n${draft}`);
+  assert.ok(draft.includes("Logged comprehension signals: 2 entries (1 flagged for revisiting)."));
 });

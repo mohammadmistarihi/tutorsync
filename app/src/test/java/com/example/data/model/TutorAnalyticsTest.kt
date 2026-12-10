@@ -188,4 +188,16 @@ class TutorAnalyticsTest {
         assertEquals(0.0, s.totalEnteredWeight, 0.001)
         assertFalse(s.weightsNeedAttention)
     }
+
+    // ---------- Fix 23: the report the supervisor reads never mentions behaviour notes ----------
+
+    @Test
+    fun fix23_reportDraft_neverMentionsBehaviourNotes() {
+        val assignment = TutoringAssignment(title = "Fall 2026", studentName = "S", teacherName = "T", startDate = "2026-09-01")
+        val ratings = listOf(ComprehensionEntry(understanding = "unclear"), ComprehensionEntry(understanding = "understood"))
+        val draft = TutorAnalytics.buildDescriptiveReportDraft(assignment, emptyList(), emptyList(), ratings)
+        val mentionsBehaviour = Regex("note|observation|exception|concern|behavio", RegexOption.IGNORE_CASE).containsMatchIn(draft)
+        assertFalse("the draft mentions behaviour:\n$draft", mentionsBehaviour)
+        assertTrue(draft.contains("Logged comprehension signals: 2 entries (1 flagged for revisiting)."))
+    }
 }

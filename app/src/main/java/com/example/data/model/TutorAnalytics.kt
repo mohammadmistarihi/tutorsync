@@ -237,17 +237,17 @@ object TutorAnalytics {
         }
     }
 
+    // The saved report is shown to the supervisor (Semester Deliverables), so the
+    // draft must never use behaviour notes, which are for the teacher and student
+    // only. It is not even given them (fix 23). Same in web/analytics.js.
     fun buildDescriptiveReportDraft(
         assignment: TutoringAssignment,
         standings: List<CourseStanding>,
         records: List<SessionRecord>,
-        notes: List<SessionNote>,
         comprehensionEntries: List<ComprehensionEntry>
     ): String {
         val totalMinutes = records.filter { it.actualEndTimeMs > it.actualStartTimeMs }
             .sumOf { ((it.actualEndTimeMs - it.actualStartTimeMs) / 60_000L).toInt() }
-        val positiveNotes = notes.count { it.noteType == "positive" }
-        val concernNotes = notes.count { it.noteType == "concern" }
         val unclearCount = comprehensionEntries.count { it.understanding == "unclear" }
 
         return buildString {
@@ -266,9 +266,8 @@ object TutorAnalytics {
                 }
             }
             appendLine()
-            appendLine("2. COMPREHENSION & FOCUS PATTERNS")
+            appendLine("2. COMPREHENSION")
             appendLine("- Logged comprehension signals: ${comprehensionEntries.size} entries ($unclearCount flagged for revisiting).")
-            appendLine("- Session notes logged: $positiveNotes positive observations, $concernNotes exception notes.")
             appendLine()
             appendLine("3. RECOMMENDED NEXT STEPS")
             val topAlerts = standings.flatMap { it.comprehensionAlerts }.take(3)
