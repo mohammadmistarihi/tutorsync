@@ -3,6 +3,7 @@
 **Version:** 0.1 (concept spec)
 **Date:** September 2026
 **Author:** M.
+**Build status:** sections 1–13 are the original concept specification. Section 14, added in December 2026, records the decisions made while building and where the build differs.
 
 ---
 
@@ -432,3 +433,75 @@ Native student app and alarms, a second teacher–student pair, then solo mode a
 ### Immediate next task
 
 Install Claude Code. Place this specification in the project folder as `CLAUDE.md`. State plainly that the author is a beginner. Get a single page running locally. Nothing else this week.
+
+---
+
+## 14. Decisions and build status (December 2026)
+
+*Added on 10 December 2026, when the code was handed to a developer. Sections 1–13 above are the original concept specification and have not been changed. This section records what was decided while fixing the AI Studio build, where the build still differs from sections 1–13, and the questions only the owner can answer. Item numbers refer to `docs/fixes.md`.*
+
+### 14.1 Decisions made while building
+
+**Joining a workspace (section 2)**
+- A workspace (the code's name for a `tutoring_assignment`) has one of three modes: teacher–student, solo or parent.
+- People join with an invite code: `STU` or `SUP` followed by 10 random characters. A code works for 7 days and only once, and the teacher can replace it at any time ("New code"). The database refuses to fill a seat without a valid code *(fix 6)*.
+- An account that holds no seat in a workspace sees "You do not have access to this workspace" on the web *(fix 22; Android still to do)*.
+- Who may read a record is stored on the record itself. When someone joins, the teacher's app adds them to the existing records the next time the teacher opens the workspace *(item 31)*.
+
+**Visibility (section 6)**
+- The matrix in section 6 is enforced by the database rules, not only by the screens. Teaching feedback must name the workspace's real supervisor, and the teacher cannot change it *(fix 7)*. A supervisor who joins late receives earlier feedback when the student next opens the app *(fix 8)*.
+- The teacher's monthly view of teaching feedback is calculated from totals that only the student's app can write, one response at a time, each rating 1–5 *(fix 21)*.
+- Check-ins are visible to the teacher and the supervisor. Section 6 does not mention them *(item 28, decision needed)*.
+
+**Sessions and times (sections 5.2 and 5.9)**
+- Calendar dates use the device's own date, not UTC *(fix 5)*.
+- The time a record was created is the server's time and cannot be backdated. Times a person may correct, such as when a session started and ended, are separate and stay editable *(fix 21)*.
+
+**Incidents (section 5.4)**
+- Default thresholds: 3 late starts in 2 weeks, or 2 absences or no-shows in 4 weeks. Incidents older than 7 weeks stop counting. All three are set per workspace, on Reports & Settings.
+- Voiding marks an incident as no longer counting and can be undone; the record is kept.
+- In parent mode there are no lateness incidents and only positive notes (section 8).
+
+**Reschedule requests (section 5.6)**
+- Whoever acted last waits, and the other person answers: approve, decline or counter-propose. The supervisor cannot answer. Approved and declined are final *(fix 9)*.
+- Approving moves the session to the agreed time (the counter-proposal if there is one) in the same save, so the request and the session cannot disagree *(fix 12)*.
+
+**Grades and calculations (section 5.7)**
+- **Exam readiness** for a course: each examinable topic counts understood 1.0, partial 0.6, unclear 0.25, covered but not yet rated 0.5, not covered 0. Not rating a topic must never score higher than an honest "partial". The course also shows how many covered topics are still unrated *(fix 2)*.
+- **What is needed on the rest:** above 100% the course shows "Out of reach" and the best final grade still possible; at 0% or below it shows "Secured" *(fix 3)*. The target grade is set per course (90% unless the teacher sets another).
+- **Weights:** the total of the entered weights is shown, with a warning when it is not 100% *(fix 4)*.
+- **Comprehension check:** when an assessment scores under 70%, each topic it covered that the student rated Understood is flagged "may be overestimating", and each rated Unclear is flagged "revisit before next exam". It should use the student's latest rating; today it can use an older one *(item 24)*.
+- **Correlation (sections 5.7 and 12.3):** each graded assessment is compared with the non-voided incidents in the 14 days before its date. At least 2 assessments with incidents before them and 2 without are needed; until then the answer is "Not enough data to tell yet". A gap under 5 points is "No clear link". Every answer carries a small-sample caution *(fix 1)*.
+- A grade can be cleared *(fix 16)*.
+- No two courses in the same semester may share a code or a title.
+
+**Materials and the course file (section 5.8)**
+- Materials are links to Google Drive files, each filed under one of the four course-file folders. The app does not create Drive folders or store files; the completeness view counts how many of the four folders hold at least one link. Only links starting with `https://` are clickable *(fix 11)*.
+
+**Deleting (sections 4 and 11)**
+- No app can delete a workspace, because Firestore would delete only the top record and leave everything under it stored. A real deletion request is carried out by hand with the Firebase tool, which removes everything (steps in `CLAUDE.md`) *(fix 10)*.
+- On the web, the teacher can delete material links, assessments, topics, courses and planned sessions, after a warning that names everything that goes with them. Session history is never deleted: a course or topic with session records, comprehension ratings or study logs cannot be deleted, and a session that has started cannot be deleted *(fix 15)*.
+- Planned: a recycle bin that empties itself after 30 days.
+
+**Offline (section 5.9)**
+- Reading works without signal: the phone keeps a copy of the data, and alarms are set on the phone. Saving waits for the server *(fix 14)*.
+
+### 14.2 Where the build still differs from sections 1–13
+
+- **Notifications:** there are none. The student sees a new plan, a changed plan or a reschedule answer only by opening the app *(fix 13)*.
+- **Offline saving:** not built *(fix 14)*.
+- **"Last updated":** adding or deleting a session does not change the plan's "last updated" time *(fix 15)*.
+- **Web and app parity (section 3):** the web cannot ask to move a session *(item 25)* or correct when a session started *(item 26)*.
+- **Escalation evidence:** it includes incidents older than the ageing window and leaves out the date the student was spoken to *(item 27)*.
+- **Server-side logic (section 11):** there is no server code. Each app does its own calculations, so they exist twice *(fix 19)*, and the database rules are the only protection on the server. Deleting a workspace *(fix 10)*, notifications *(fix 13)*, the monthly feedback totals *(fix 21)* and giving a new member access to older records *(item 31)* would all be simpler and safer as server functions.
+- **Publishing the web portal (Phase 0):** the portal runs only on the teacher's own computer. The project is set up for Firebase Hosting, and the Android app has a button that opens the hosted portal, but nothing has been published there yet *(item 32)*.
+- **Data protection (section 11):** there is no consent step and no retention limit yet, and a deletion request is handled by hand *(fix 10)*.
+- **AI features (section 9):** not built, as planned.
+
+### 14.3 Questions for the owner
+
+1. May the semester report mention behaviour notes in any form? Section 9 lists them as a source for the report draft; section 6 says the supervisor never sees them *(item 23)*.
+2. Who should see check-ins before an escalation *(item 28)*?
+3. Should escalation evidence include incidents older than the ageing window *(item 27)*?
+4. What should the teacher see for a month with only one or two feedback responses, given that section 5.5 promises no per-session attribution *(fix 21)*?
+5. Where should the single copy of the calculations live: in server functions (which need Firebase's pay-as-you-go plan), or in one shared file, if a new framework lets the web and the app use the same code *(fix 19)*?
