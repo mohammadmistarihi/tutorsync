@@ -452,6 +452,7 @@ Install Claude Code. Place this specification in the project folder as `CLAUDE.m
 - The matrix in section 6 is enforced by the database rules, not only by the screens. Teaching feedback must name the workspace's real supervisor, and the teacher cannot change it *(fix 7)*. A supervisor who joins late receives earlier feedback when the student next opens the app *(fix 8)*.
 - The teacher's monthly view of teaching feedback is calculated from totals that only the student's app can write, one response at a time, each rating 1–5 *(fix 21)*.
 - Check-ins are visible to the teacher and the supervisor. Section 6 does not mention them *(item 28, decision needed)*.
+- The semester report draft never mentions behaviour notes, because the supervisor can read the saved report. Section 9 lists behaviour notes as a source for an AI-drafted report; the owner decided against that in December 2026. The teacher can still write anything by hand *(fix 23)*.
 
 **Sessions and times (sections 5.2 and 5.9)**
 - Calendar dates use the device's own date, not UTC *(fix 5)*.
@@ -500,8 +501,7 @@ Install Claude Code. Place this specification in the project folder as `CLAUDE.m
 
 ### 14.3 Questions for the owner
 
-1. May the semester report mention behaviour notes in any form? Section 9 lists them as a source for the report draft; section 6 says the supervisor never sees them *(item 23)*.
-2. Who should see check-ins before an escalation *(item 28)*?
-3. Should escalation evidence include incidents older than the ageing window *(item 27)*?
-4. What should the teacher see for a month with only one or two feedback responses, given that section 5.5 promises no per-session attribution *(fix 21)*?
-5. Where should the single copy of the calculations live: in server functions (which need Firebase's pay-as-you-go plan), or in one shared file, if a new framework lets the web and the app use the same code *(fix 19)*?
+1. Who should see check-ins before an escalation *(item 28)*?
+2. Should escalation evidence include incidents older than the ageing window *(item 27)*?
+3. What should the teacher see for a month with only one or two feedback responses, given that section 5.5 promises no per-session attribution *(fix 21)*?
+4. Where should the single copy of the calculations live: in server functions (which need Firebase's pay-as-you-go plan), or in one shared file, if a new framework lets the web and the app use the same code *(fix 19)*?

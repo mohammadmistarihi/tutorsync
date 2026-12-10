@@ -37,11 +37,12 @@ Every item below now has a **Status** line under its fix. This table is the summ
 | 20 | Errors thrown away silently | ✅ Done | `d422a4e` |
 | 21 | Backdated times; client-written feedback totals | ✅ Done, rules deployed | `d509a06` |
 | 22 | An account with no role treated as a student | ✅ Done on the web; Android later | `2d58a4a` |
+| 23 | The report draft counted behaviour notes for the supervisor | ✅ Done, both apps | `59de543` |
 
 Also done, outside the list: no two courses in the same semester may share a code or a title (`dfe5646`).
 
 **Still open** (details under each item):
-- **Group E** at the end of the list: items 23–33, found in the handover check. Item 23 concerns the visibility model.
+- **Group E** at the end of the list: items 24–33, found in the handover check (item 23 is done).
 - 10: a server function to delete a workspace, so it no longer has to be done by hand.
 - 13: notifications.
 - 14: real offline saving.
@@ -321,7 +322,7 @@ The fallback returns `["student"]`. The database rules would block the data anyw
 
 ## Group E — Found in the handover check (10 December 2026)
 
-A full check before handing the project over: all 75 rules tests, the 20 Android unit tests and the 16 calculation cases (run against both copies) pass, and no secrets, silent errors or unescaped page output were found. These are the problems it turned up. None is fixed yet. Each is written, like the items above, so it can be handed to Claude Code on its own.
+A full check before handing the project over: all 75 rules tests, the 20 Android unit tests and the 16 calculation cases (run against both copies) pass, and no secrets, silent errors or unescaped page output were found. These are the problems it turned up. Item 23 has since been fixed; the others are open. Each is written, like the items above, so it can be handed to Claude Code on its own.
 
 ### 23. The semester report draft tells the supervisor how many behaviour notes there are
 
@@ -330,6 +331,8 @@ A full check before handing the project over: all 75 rules tests, the 20 Android
 The Auto-Draft button writes a line such as *"Session notes logged: 3 positive observations, 5 exception notes."* If the teacher saves the draft as it is, the supervisor can read that line, although behaviour notes must never be visible to the supervisor (specification, section 6; CLAUDE.md). Only the counts go, not the notes themselves, but how many concern notes a student has is exactly what that rule protects. The specification's own idea for an AI-drafted report (section 9) also lists behaviour notes as a source, so the two parts of the specification disagree.
 
 **Fix:** remove the behaviour-notes line from the draft in both copies of the calculations, unless the owner decides the report may mention them. The teacher can still write anything by hand.
+
+**Status (10 December 2026): done in both apps.** The owner decided that the draft may not mention behaviour notes. The line counting them is gone, and the report-drafting code is no longer given the notes at all, so it cannot mention them by accident later. Section 2 of the draft is now headed "2. COMPREHENSION". A report saved before the fix keeps its old line until the teacher deletes it. Tested in `TutorAnalyticsTest.kt` and `web/analytics.test.js`.
 
 ### 24. The comprehension check can use an old rating instead of the latest
 
@@ -406,7 +409,7 @@ Who may see a record is stored on the record itself (`memberUids`). When a stude
 - `firebase-blueprint.json` is AI Studio's original data model and is out of date: it lacks `expiresAt` (invites, fix 6), `joinInviteCode` (workspaces, fix 6), `lastActorUid` (reschedule requests, fix 9) and `rescheduleRequestId` (planned sessions, fix 12). The rules are the source of truth; `docs/data-model.md` describes the current model.
 - The web portal has never been published online. `firebase.json` is set up to publish `web/` with Firebase Hosting, and the Android app has an "Open Hosted Web Portal" button (Reports tab, `DeliverablesAndSettingsScreen.kt`) that opens https://gen-lang-client-0140437376.web.app, but that address shows "not found" (checked 10 December 2026). Either publish the portal (`npx.cmd firebase deploy --only hosting --project gen-lang-client-0140437376`; the owner decides when it goes on the internet) or hide the button until it is.
 - There are no Gradle wrapper scripts (`gradlew`, `gradlew.bat`), so the Android app is built from Android Studio. Adding them (for the same Gradle version, 9.3.1) would allow command-line builds and automatic checks on GitHub.
-- The web calculations had no tests of their own. `web/analytics.test.js`, added at handover, runs the same 16 cases as `TutorAnalyticsTest.kt` (`npm.cmd run test:analytics`).
+- The web calculations had no tests of their own. `web/analytics.test.js`, added at handover, runs the same cases as `TutorAnalyticsTest.kt` (`npm.cmd run test:analytics`).
 - Two tiny differences between the calculation copies: the comprehension warning puts the topic name in "double" quotes on the web and 'single' quotes on Android, and a course target grade of 0 is treated as 90 on the web but as 0 on Android.
 
 ### 33. Member sync can fail completely in a workspace with study logs

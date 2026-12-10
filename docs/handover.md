@@ -22,8 +22,8 @@ The Git tag `handover-2026-12-10` marks the exact version handed over. `git diff
 
 ## 2. What must not change without the owner's agreement
 
-1. **The visibility model** (specification section 6, `docs/data-model.md`). Behaviour notes never reach the supervisor. Teaching feedback never reaches the teacher; the teacher sees only monthly averages. Incidents reach the supervisor only inside an escalation. `firestore.rules` enforces this on the server, and `firestore.test.js` checks it. If a change would weaken any of it, stop and ask the owner.
-2. **The calculations** (specification section 14.1). They exist twice: `web/analytics.js` and `app/src/main/java/com/example/data/model/TutorAnalytics.kt`. Both test files hold them to the same 16 answers. A change to one must be made to the other, unless you merge them into one copy (fix 19).
+1. **The visibility model** (specification section 6, `docs/data-model.md`). Behaviour notes never reach the supervisor. Teaching feedback never reaches the teacher; the teacher sees only monthly averages. Incidents reach the supervisor only inside an escalation. The semester report draft, which the supervisor can read, never uses behaviour notes (fix 23). `firestore.rules` enforces this on the server, and `firestore.test.js` checks it. If a change would weaken any of it, stop and ask the owner.
+2. **The calculations** (specification section 14.1). They exist twice: `web/analytics.js` and `app/src/main/java/com/example/data/model/TutorAnalytics.kt`. Both test files hold them to the same answers. A change to one must be made to the other, unless you merge them into one copy (fix 19).
 3. **History is kept.** Session records, comprehension ratings and study logs are never deleted; incidents are voided, not deleted. Reports are built from this history.
 4. **Times.** Calendar dates are the device's own date (never `toISOString()`, which gives UTC). `createdAt` is always the server's time; the rules refuse anything else.
 5. **No secrets in the repository. It is public.** The Firebase keys in `web/firebase-config.js` and `app/google-services.json` are public by design. Signing keys (`*.keystore`, `*.jks`) must never be committed. `debug.keystore` is already in `.gitignore`; add `*.jks` before creating a release key.
@@ -89,7 +89,7 @@ You need Git, Node.js (LTS), a Java JDK for the Firestore emulator (the owner us
 ```
 npm install
 npm run test:rules          # 75 tests in the Firestore emulator, about 15 seconds
-npm run test:analytics      # 16 tests of web/analytics.js
+npm run test:analytics      # 17 tests of web/analytics.js
 npx http-server web -p 8080 -c-1
 ```
 
@@ -101,7 +101,7 @@ The last line serves the portal at http://localhost:8080. Use `localhost`, becau
 ### Android
 
 - Open the top folder in Android Studio and let Gradle sync. Versions: Gradle 9.3.1, Android Gradle Plugin 9.1.1, Kotlin 2.4.21, compile and target SDK 36, minimum SDK 24. The owner has declined Android Studio's upgrade offers so far; an upgrade belongs in a commit of its own.
-- **Tests:** `TutorAnalyticsTest` (16, the calculations), `TutorRepositoryTest` (3) and `ExampleUnitTest` (1) pass. `ExampleRobolectricTest` is an AI Studio leftover that fails; ignore it.
+- **Tests:** `TutorAnalyticsTest` (17, the calculations), `TutorRepositoryTest` (3) and `ExampleUnitTest` (1) pass. `ExampleRobolectricTest` is an AI Studio leftover that fails; ignore it.
 - **No Gradle wrapper scripts.** `gradlew` and `gradlew.bat` are missing, although `gradle/wrapper/gradle-wrapper.properties` exists. `gradle wrapper --gradle-version 9.3.1` would add them and allow command-line builds (item 32).
 
 ### Running the app on a phone
@@ -170,12 +170,11 @@ Follow `CLAUDE.md`, "Put the database rules live": tests first, then a dry run, 
 
 The status table at the top of `docs/fixes.md` has everything. The main points:
 
-- **Visibility:** item 23. The Auto-Draft semester report counts behaviour notes, and the supervisor can read the saved report.
 - **Wrong answers:** item 24. The comprehension check can use an old rating.
 - **Missing on the web:** item 25 (asking to move a session, counter-proposing) and item 26 (correcting a start time).
 - **Not as specified:** item 27 (escalation evidence), item 30 (unsorted lists), and fix 15 (the plan's "last updated" time).
 - **Bug:** item 33. Member sync fails in a workspace with study logs.
-- **Decisions for the owner:** items 23, 27 and 28, the one-response month (fix 21), and where one copy of the calculations should live (fix 19). They are listed in the specification, section 14.3.
+- **Decisions for the owner:** items 27 and 28, the one-response month (fix 21), and where one copy of the calculations should live (fix 19). They are listed in the specification, section 14.3.
 - **Later phases:** server deletion (10), notifications (13), real offline saving (14), a recycle bin (15), Android "no access" screen (22).
 
 ---

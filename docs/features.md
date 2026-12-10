@@ -95,7 +95,7 @@ The specification's rule (section 3): **the web is complete for the teacher and 
 
 | Feature | Web | Android | Where, notes |
 |---|---|---|---|
-| Semester descriptive report: Auto-Draft, edit, status, save | ✅ | ✅ | The draft counts behaviour notes, which the supervisor can then read (item 23) |
+| Semester descriptive report: Auto-Draft, edit, status, save | ✅ | ✅ | The supervisor can read the saved report, so the draft never mentions behaviour notes (fix 23) |
 | Print the report or save it as PDF | ✅ | — | |
 | Incident thresholds and ageing window | ✅ | ✅ | Defaults: 3 late starts in 2 weeks, 2 no-shows in 4 weeks, ageing 7 weeks |
 | Invite codes for the student and supervisor; New code | ✅ | ✅ | |
@@ -149,8 +149,8 @@ The phone app is the student's product; the web view is a minimal read-only one 
 
 None of this shows as a button, and all of it is easy to lose:
 
-- **The visibility model:** who sees what is stored on each record and enforced by the database rules. See `docs/data-model.md`. The 75 rules tests (`npm.cmd run test:rules`) must keep passing.
-- **The calculations:** the numbers must not change. `npm.cmd run test:analytics` (web) and `TutorAnalyticsTest.kt` (Android) hold both copies to the same 16 answers. The rules are in the specification, section 14.1.
+- **The visibility model:** who sees what is stored on each record and enforced by the database rules. See `docs/data-model.md`. The 75 rules tests (`npm.cmd run test:rules`) must keep passing. The semester report, which the supervisor reads, never draws on behaviour notes (fix 23).
+- **The calculations:** the numbers must not change. `npm.cmd run test:analytics` (web) and `TutorAnalyticsTest.kt` (Android) hold both copies to the same answers. The rules are in the specification, section 14.1.
 - **Times:** calendar dates are the device's own date (never UTC). `createdAt` is the server's time. Session start and end can be corrected.
 - **Saves that must go together:** joining with an invite; approving a reschedule; deleting a course or topic (`docs/data-model.md`).
 - **History is kept:** session records are never deleted, and incidents are voided rather than deleted.

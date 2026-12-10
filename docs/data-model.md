@@ -119,7 +119,7 @@ An invite code. The document ID is the code itself: `STU` or `SUP` plus 10 rando
 | `noShowThresholdCount` (1–20), `noShowThresholdWeeks` (1–16) | optional; default 2 in 4 weeks |
 | `agingWeeks` | optional, 1–16; default 7 |
 | `reportStatus` | optional: `not_started`, `draft`, `ready` or `submitted` |
-| `descriptiveReportText` | optional, text up to 10,000. The supervisor can read it (item 23) |
+| `descriptiveReportText` | optional, text up to 10,000. The supervisor can read it, so the draft never mentions behaviour notes (fix 23) |
 | `joinInviteCode` | written by a person joining: the invite they used |
 | `createdAt`, `updatedAt` | timestamps |
 
