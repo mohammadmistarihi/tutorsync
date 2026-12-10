@@ -654,6 +654,45 @@ function canAnswerReschedule(r) {
   return uid !== (r.lastActorUid || r.requesterUid);
 }
 
+// Fix 15b: a topic or course may be deleted only when nothing uses it, so no
+// record is left pointing at something that is gone. These return what still
+// uses it, as phrases like "2 assessments"; an empty list means it is unused.
+function countPhrase(n, one, many) {
+  return n > 0 ? [`${n} ${n === 1 ? one : many}`] : [];
+}
+
+function topicUsage(topicId, data) {
+  const has = (list) => (list || []).includes(topicId);
+  return [
+    ...countPhrase(data.assessments.filter((a) => has(a.coveredTopicIds)).length, "assessment", "assessments"),
+    ...countPhrase(data.plannedSessions.filter((s) => has(s.topicIds)).length, "planned session", "planned sessions"),
+    ...countPhrase(data.sessionRecords.filter((r) => has(r.topicIds)).length, "session record", "session records"),
+    ...countPhrase(
+      data.comprehensionEntries.filter((c) => c.topicId === topicId).length,
+      "comprehension rating",
+      "comprehension ratings"
+    )
+  ];
+}
+
+function courseUsage(courseId, data) {
+  const is = (x) => x.courseId === courseId;
+  const has = (list) => (list || []).includes(courseId);
+  return [
+    ...countPhrase(data.topics.filter(is).length, "topic", "topics"),
+    ...countPhrase(data.assessments.filter(is).length, "assessment", "assessments"),
+    ...countPhrase(data.materials.filter(is).length, "material link", "material links"),
+    ...countPhrase(data.plannedSessions.filter((s) => has(s.courseIds)).length, "planned session", "planned sessions"),
+    ...countPhrase(data.sessionRecords.filter((r) => has(r.courseIds)).length, "session record", "session records"),
+    ...countPhrase(data.comprehensionEntries.filter(is).length, "comprehension rating", "comprehension ratings"),
+    ...countPhrase(data.studyLogs.filter(is).length, "study log", "study logs")
+  ];
+}
+
+function joinPhrases(parts) {
+  return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
 // Fix 15: delete one document, show the result, and log any failure.
 async function deleteWithMessage(ref, btn, doneMessage) {
   btn.disabled = true;
@@ -1343,10 +1382,16 @@ function renderTeacherCoursesAndBulkGrades(assignment, standings) {
               .map(
                 (t) => `<div class="row-between" style="padding:4px 0; border-bottom:1px dashed var(--border);">
                   <span>${t.chapterOrder}. ${esc(t.title)}</span>
-                  <button class="btn btn-outline btn-sm btn-toggle-topic" data-id="${esc(t.id)}" data-covered="${t.covered ? "true" : "false"}">${t.covered ? "Covered" : "Mark Covered"}</button>
+                  <span class="row-gap">
+                    <button class="btn btn-outline btn-sm btn-toggle-topic" data-id="${esc(t.id)}" data-covered="${t.covered ? "true" : "false"}">${t.covered ? "Covered" : "Mark Covered"}</button>
+                    <button class="btn btn-outline btn-sm btn-delete-topic" data-id="${esc(t.id)}" title="Delete this topic">Delete</button>
+                  </span>
                 </div>`
               )
               .join("")}
+          </div>
+          <div style="margin-top:10px; text-align:right;">
+            <button class="btn btn-outline btn-sm btn-delete-course" data-id="${esc(s.course.id)}" title="Delete this course">Delete course</button>
           </div>
         </div>`
         )
@@ -2104,6 +2149,35 @@ function bindLayoutEvents(assignment, role, standings) {
         btn,
         "Assessment deleted"
       );
+    });
+  });
+
+  // Fix 15b: delete a topic or course only when nothing uses it; otherwise say
+  // what is in the way.
+  document.querySelectorAll(".btn-delete-topic").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const t = (state.data.topics || []).find((x) => x.id === btn.dataset.id);
+      if (!t) return;
+      const usedBy = topicUsage(t.id, state.data);
+      if (usedBy.length > 0) {
+        window.alert(`Can't delete the topic "${t.title}": it is used by ${joinPhrases(usedBy)}.\n\nRemove it from those first.`);
+        return;
+      }
+      if (!window.confirm(`Delete the topic "${t.title}"?\n\nThis can't be undone.`)) return;
+      await deleteWithMessage(doc(db, "tutoring_assignments", assignment.id, "topics", t.id), btn, "Topic deleted");
+    });
+  });
+  document.querySelectorAll(".btn-delete-course").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const c = (state.data.courses || []).find((x) => x.id === btn.dataset.id);
+      if (!c) return;
+      const usedBy = courseUsage(c.id, state.data);
+      if (usedBy.length > 0) {
+        window.alert(`Can't delete ${c.code}: it still has ${joinPhrases(usedBy)}.\n\nDelete or move those first.`);
+        return;
+      }
+      if (!window.confirm(`Delete the course ${c.code} · ${c.title}?\n\nThis can't be undone.`)) return;
+      await deleteWithMessage(doc(db, "tutoring_assignments", assignment.id, "courses", c.id), btn, "Course deleted");
     });
   });
 

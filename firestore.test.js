@@ -1124,3 +1124,40 @@ for (const [col, id] of [["materials", "mat_1"], ["assessments", "asmt_1"]]) {
     }
   });
 }
+
+// --- Fix 15b: only the teacher may delete courses and topics ---
+
+async function seedCourseAndTopic() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const ref = ctx.firestore().collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+    await ref.set(baseAssignmentPayload(new Date(Date.now() - 5000)));
+    const shared = {
+      teacherUid: TEACHER_UID,
+      studentUid: STUDENT_UID,
+      supervisorUid: SUPERVISOR_UID,
+      memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    };
+    await ref.collection("courses").doc("course_1").set({ title: "Calculus", code: "MATH101", ...shared });
+    await ref.collection("topics").doc("topic_1").set({ title: "Limits", courseId: "course_1", ...shared });
+  });
+}
+
+for (const [col, id] of [["courses", "course_1"], ["topics", "topic_1"]]) {
+  test(`Delete ${col}: the teacher can delete one`, async () => {
+    await seedCourseAndTopic();
+    const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+    await assertSucceeds(
+      teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection(col).doc(id).delete()
+    );
+  });
+
+  test(`Delete ${col}: the student, supervisor and outsiders cannot`, async () => {
+    await seedCourseAndTopic();
+    for (const uid of [STUDENT_UID, SUPERVISOR_UID, OUTSIDER_UID]) {
+      const otherDb = testEnv.authenticatedContext(uid).firestore();
+      await assertFails(
+        otherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection(col).doc(id).delete()
+      );
+    }
+  });
+}
