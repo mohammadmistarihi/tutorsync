@@ -81,6 +81,18 @@ function esc(str) {
     .replace(/'/g, "&#39;");
 }
 
+// Fix 11: a material's link is clickable only if it is a secure web address
+// (https://). Anything else, e.g. "javascript:..." which would run code when
+// clicked, is shown as plain text instead. Android already opens links only as
+// web addresses.
+function materialLinkHtml(m) {
+  const url = String(m.driveUrl ?? "").trim();
+  if (/^https:\/\//i.test(url)) {
+    return `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(m.title)} ↗</a>`;
+  }
+  return `${esc(m.title)} <span class="muted">— ${esc(url)} (not a secure web link)</span>`;
+}
+
 // Line shown under exam readiness when some covered topics have no rating yet.
 // Returns "" when every covered topic is rated.
 function unratedTopicsNote(s, forStudent = false) {
@@ -1366,7 +1378,7 @@ function renderTeacherMaterials(assignment, standings) {
                 <strong>${esc(f.label)}</strong>
                 <span class="muted">${items.length ? `${items.length} file(s)` : "Empty"}</span>
               </div>
-              ${items.map((m) => `<div><a href="${esc(m.driveUrl)}" target="_blank" rel="noopener">${esc(m.title)} ↗</a></div>`).join("")}
+              ${items.map((m) => `<div>${materialLinkHtml(m)}</div>`).join("")}
             </div>`;
           }).join("")}
         </div>`
@@ -1676,7 +1688,7 @@ function renderStudentReadOnlyCourses(standings) {
             </div>
             <div style="margin-top:10px;">
               <strong>Materials:</strong>
-              ${s.materials.map((m) => `<div><a href="${esc(m.driveUrl)}" target="_blank" rel="noopener">${esc(m.title)} ↗</a></div>`).join("") || `<div class="muted">None attached</div>`}
+              ${s.materials.map((m) => `<div>${materialLinkHtml(m)}</div>`).join("") || `<div class="muted">None attached</div>`}
             </div>
           </section>`
         )
