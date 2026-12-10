@@ -7,6 +7,7 @@ import {
   writeBatch
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 import { COVERAGE_METHODS, NOTE_CATEGORIES } from "./analytics.js";
+import { todayLocalIso } from "./dates.js";
 
 const UNDERSTANDING_OPTIONS = [
   { key: "understood", label: "Understood" },
@@ -23,7 +24,7 @@ const INCIDENT_OPTIONS = [
 ];
 
 function parseDateTimeToMs(dateStr, timeStr) {
-  const safeDate = dateStr || new Date().toISOString().slice(0, 10);
+  const safeDate = dateStr || todayLocalIso();
   const safeTime = timeStr || "17:00";
   const parsed = new Date(`${safeDate}T${safeTime}:00`);
   return Number.isNaN(parsed.getTime()) ? Date.now() : parsed.getTime();
@@ -38,7 +39,7 @@ function toTimeInputValue(ms) {
 }
 
 function defaultEndTimeFromStart(startTimeStr, minutes = 60) {
-  const startMs = parseDateTimeToMs(new Date().toISOString().slice(0, 10), startTimeStr);
+  const startMs = parseDateTimeToMs(todayLocalIso(), startTimeStr);
   return toTimeInputValue(startMs + minutes * 60000);
 }
 

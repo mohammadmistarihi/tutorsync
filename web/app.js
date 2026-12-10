@@ -30,6 +30,7 @@ import {
   countRecentLates
 } from "./analytics.js";
 import { bindSessionLogEvents, renderSessionLogComponent } from "./session-log.js";
+import { todayLocalIso } from "./dates.js";
 
 const state = {
   user: null,
@@ -125,7 +126,8 @@ function toast(message) {
 }
 
 function todayIso() {
-  return new Date().toISOString().slice(0, 10);
+  // Local date, not UTC: see web/dates.js.
+  return todayLocalIso();
 }
 
 function formatTs(ts) {
