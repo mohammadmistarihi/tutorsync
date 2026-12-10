@@ -333,6 +333,31 @@ service cloud.firestore {
                .hasOnly(['state', 'counterDate', 'counterTime', 'responseNote', 'updatedAt', 'lastActorUid']);
     }
 
+    // Fix 12: the student may move a session's date and time only in the same save
+    // in which he approves an open reschedule request for that session (fix 9
+    // decides whether he may approve it), and only to the agreed slot: the
+    // counter-proposal if there is one, otherwise the original proposal.
+    // The session records which request moved it.
+    function isStudentMoveByApprovedRequest(assignmentId, sessionId) {
+      let reqId = incoming().get('rescheduleRequestId', '');
+      let reqPath = /databases/$(database)/documents/tutoring_assignments/$(assignmentId)/reschedule_requests/$(reqId);
+      return existing().studentUid == request.auth.uid &&
+             incoming().diff(existing()).affectedKeys()
+               .hasOnly(['date', 'startTime', 'rescheduleRequestId', 'updatedAt']) &&
+             isValidId(reqId) &&
+             exists(reqPath) &&
+             get(reqPath).data.state in ['requested', 'counter_proposed'] &&
+             getAfter(reqPath).data.state == 'approved' &&
+             getAfter(reqPath).data.lastActorUid == request.auth.uid &&
+             getAfter(reqPath).data.plannedSessionId == sessionId &&
+             incoming().date == (getAfter(reqPath).data.get('counterDate', '') != ''
+                                   ? getAfter(reqPath).data.counterDate
+                                   : getAfter(reqPath).data.proposedDate) &&
+             incoming().startTime == (getAfter(reqPath).data.get('counterTime', '') != ''
+                                   ? getAfter(reqPath).data.counterTime
+                                   : getAfter(reqPath).data.proposedTime);
+    }
+
     // The teacher's app keeps the member fields up to date when someone joins.
     function isRescheduleMemberSync() {
       return request.auth.uid == existing().teacherUid &&
@@ -574,7 +599,8 @@ service cloud.firestore {
                          isValidTimestamp(incoming().updatedAt) && (
                            existing().teacherUid == request.auth.uid ||
                            (existing().studentUid == request.auth.uid &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['alarmEnabled', 'alarmLeadMinutes', 'updatedAt']))
+                            incoming().diff(existing()).affectedKeys().hasOnly(['alarmEnabled', 'alarmLeadMinutes', 'updatedAt'])) ||
+                           isStudentMoveByApprovedRequest(assignmentId, sessionId)
                          );
         allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(sessionId) && existing().teacherUid == request.auth.uid;
       }

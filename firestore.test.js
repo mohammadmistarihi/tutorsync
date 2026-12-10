@@ -951,3 +951,139 @@ test("Workspace: the teacher cannot delete a workspace record from an app", asyn
   const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
   await assertFails(teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).delete());
 });
+
+// --- Fix 12: approving a reschedule moves the session in the same save ---
+
+function plannedSessionPayload(overrides = {}) {
+  const past = new Date(Date.now() - 5000);
+  return {
+    planId: "plan_1",
+    date: "2026-11-28",
+    startTime: "17:00",
+    durationMinutes: 60,
+    courseIds: [],
+    topicIds: [],
+    sessionType: "regular",
+    status: "planned",
+    alarmEnabled: true,
+    alarmLeadMinutes: 15,
+    notes: "",
+    teacherUid: TEACHER_UID,
+    studentUid: STUDENT_UID,
+    supervisorUid: SUPERVISOR_UID,
+    memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    createdAt: past,
+    updatedAt: past,
+    ...overrides,
+  };
+}
+
+// A workspace with sessions sess_1 and sess_2, and request req_9 to move sess_1.
+async function seedSessionAndRequest(requestOverrides = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const ref = db.collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+    await ref.set(baseAssignmentPayload(new Date(Date.now() - 5000)));
+    await ref.collection("planned_sessions").doc("sess_1").set(plannedSessionPayload());
+    await ref.collection("planned_sessions").doc("sess_2").set(plannedSessionPayload());
+    await ref
+      .collection("reschedule_requests")
+      .doc("req_9")
+      .set(reschedulePayload({ counterDate: "", counterTime: "", ...requestOverrides }));
+  });
+}
+
+function sessionRef(db, id) {
+  return db
+    .collection("tutoring_assignments")
+    .doc(ASSIGNMENT_ID)
+    .collection("planned_sessions")
+    .doc(id);
+}
+
+// The save both apps make when approving: request approved + session moved.
+function approveAndMove(db, uid, sessionId, date, time) {
+  const batch = db.batch();
+  batch.update(rescheduleRef(db), answer(uid, { state: "approved" }));
+  batch.update(sessionRef(db, sessionId), {
+    date,
+    startTime: time,
+    rescheduleRequestId: "req_9",
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  return batch.commit();
+}
+
+test("Session move: teacher approves the student's request and moves the session in one save", async () => {
+  await seedSessionAndRequest();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertSucceeds(approveAndMove(teacherDb, TEACHER_UID, "sess_1", "2026-11-29", "18:00"));
+});
+
+test("Session move: student approves the teacher's request and moves the session in one save", async () => {
+  await seedSessionAndRequest({ requesterRole: "teacher", requesterUid: TEACHER_UID });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(approveAndMove(studentDb, STUDENT_UID, "sess_1", "2026-11-29", "18:00"));
+});
+
+test("Session move: student approves the teacher's counter-proposal and moves to the counter date", async () => {
+  await seedSessionAndRequest({
+    state: "counter_proposed",
+    counterDate: "2026-11-30",
+    counterTime: "16:00",
+    lastActorUid: TEACHER_UID,
+  });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(approveAndMove(studentDb, STUDENT_UID, "sess_1", "2026-11-30", "16:00"));
+});
+
+test("Session move: student cannot move a session without approving a request", async () => {
+  await seedSessionAndRequest({ requesterRole: "teacher", requesterUid: TEACHER_UID });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    sessionRef(studentDb, "sess_1").update({
+      date: "2026-11-29",
+      startTime: "18:00",
+      rescheduleRequestId: "req_9",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Session move: student cannot move it to a date other than the agreed one", async () => {
+  await seedSessionAndRequest({ requesterRole: "teacher", requesterUid: TEACHER_UID });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(approveAndMove(studentDb, STUDENT_UID, "sess_1", "2026-12-25", "18:00"));
+});
+
+test("Session move: student cannot move a different session with the request", async () => {
+  await seedSessionAndRequest({ requesterRole: "teacher", requesterUid: TEACHER_UID });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(approveAndMove(studentDb, STUDENT_UID, "sess_2", "2026-11-29", "18:00"));
+});
+
+test("Session move: student cannot reuse an already-approved request to move it again", async () => {
+  await seedSessionAndRequest({
+    requesterRole: "teacher",
+    requesterUid: TEACHER_UID,
+    state: "approved",
+    lastActorUid: STUDENT_UID,
+  });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    sessionRef(studentDb, "sess_1").update({
+      date: "2026-11-29",
+      startTime: "18:00",
+      rescheduleRequestId: "req_9",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Session move: student still can change only his alarm settings", async () => {
+  await seedSessionAndRequest();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(
+    sessionRef(studentDb, "sess_1").update({ alarmEnabled: false, updatedAt: new Date(Date.now() - 1000) })
+  );
+});

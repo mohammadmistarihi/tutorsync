@@ -2052,14 +2052,35 @@ function bindLayoutEvents(assignment, role, standings) {
   });
 
   // Reschedule responses
+  // Fix 12: approving marks the request approved AND moves the session to the
+  // agreed slot (the counter-proposal if there is one, otherwise the proposal),
+  // in one batch, so the two can never disagree. Same in TutorRepository.kt
+  // (respondToRescheduleRequest).
   document.querySelectorAll(".btn-resched-approve").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      await updateDoc(doc(db, "tutoring_assignments", assignment.id, "reschedule_requests", btn.dataset.id), {
-        state: "approved",
-        lastActorUid: state.user.uid,
-        updatedAt: serverTimestamp()
-      });
-      toast("Reschedule approved");
+      const r = (state.data.rescheduleRequests || []).find((x) => x.id === btn.dataset.id);
+      if (!r) return;
+      btn.disabled = true;
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, "tutoring_assignments", assignment.id, "reschedule_requests", r.id), {
+          state: "approved",
+          lastActorUid: state.user.uid,
+          updatedAt: serverTimestamp()
+        });
+        batch.update(doc(db, "tutoring_assignments", assignment.id, "planned_sessions", r.plannedSessionId), {
+          date: r.counterDate || r.proposedDate,
+          startTime: r.counterTime || r.proposedTime,
+          rescheduleRequestId: r.id,
+          updatedAt: serverTimestamp()
+        });
+        await batch.commit();
+        toast("Reschedule approved — session moved");
+      } catch (e) {
+        console.error("Could not approve the reschedule:", e);
+        toast("Could not approve: nothing was changed. Please try again.");
+        btn.disabled = false;
+      }
     });
   });
   document.querySelectorAll(".btn-resched-decline").forEach((btn) => {

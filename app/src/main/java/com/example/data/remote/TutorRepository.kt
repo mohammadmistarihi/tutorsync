@@ -1156,19 +1156,25 @@ class TutorRepository(
                 answer["counterDate"] = counterDate.take(20)
                 answer["counterTime"] = counterTime.take(10)
             }
-            reqRef.update(answer).await()
-
+            // Fix 12: approving marks the request approved AND moves the session to
+            // the agreed slot in one batch, so the two can never disagree. The rules
+            // let the student move a session only in this same save. Same in web/app.js.
+            val batch = db.batch()
+            batch.update(reqRef, answer)
             if (newState == "approved") {
                 val targetDate = request.counterDate.ifBlank { request.proposedDate }
                 val targetTime = request.counterTime.ifBlank { request.proposedTime }
-                baseRef.collection("planned_sessions").document(request.plannedSessionId).update(
+                batch.update(
+                    baseRef.collection("planned_sessions").document(request.plannedSessionId),
                     mapOf(
                         "date" to targetDate,
                         "startTime" to targetTime,
+                        "rescheduleRequestId" to request.id,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
