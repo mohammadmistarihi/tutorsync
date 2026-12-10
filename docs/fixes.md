@@ -168,6 +168,12 @@ The rules grant delete permission on every collection but neither client ever ca
 
 **Fix:** add delete for courses, topics, assessments, planned sessions and materials, with a confirmation step. Session records should keep the existing void/flag approach rather than being deleted outright.
 
+**Status (10 December 2026): in progress, web portal only** (the web is the teacher's complete tool; the Android teacher app is deliberately small).
+- Done: material links and assessments (15a); courses and topics (15b). Deleting works like deleting a folder: after a warning that names everything, a course goes with its topics, assessments (and their grades) and material links, and a topic is taken off any assessment or planned session that lists it — all in one save. Session history blocks a delete, because reports are built from it: session records, the student's comprehension ratings and study logs. A course's planned sessions also block it (they carry the student's alarms).
+- Still to do: planned sessions (15c), only ones that have not started.
+
+**Planned feature, after the fix list: a recycle bin.** Instead of deleting at once, items would be marked as in the bin, with a Recycle Bin tab to restore them or delete them for good. Every screen in both apps and both copies of the calculations (`web/analytics.js`, `TutorAnalytics.kt`) would have to hide binned items, and the bin must empty itself after 30 days, because under PDPL binned data is still stored data.
+
 ### 16. A score, once entered, cannot be cleared
 
 **Files:** both clients, assessment score handling

@@ -1161,3 +1161,74 @@ for (const [col, id] of [["courses", "course_1"], ["topics", "topic_1"]]) {
     }
   });
 }
+
+// --- Fix 15b (cascade): a course goes with its topics, assessments and links;
+// a topic is taken off assessments and planned sessions ---
+
+async function seedFullCourse() {
+  const past = new Date(Date.now() - 5000);
+  const shared = {
+    teacherUid: TEACHER_UID,
+    studentUid: STUDENT_UID,
+    supervisorUid: SUPERVISOR_UID,
+    memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+  };
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const ref = ctx.firestore().collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+    await ref.set(baseAssignmentPayload(past));
+    await ref.collection("courses").doc("course_1").set({ title: "Calculus", code: "MATH101", ...shared });
+    await ref.collection("topics").doc("topic_1").set({ title: "Limits", courseId: "course_1", ...shared });
+    await ref.collection("materials").doc("mat_1").set({ title: "Week 3", courseId: "course_1", ...shared });
+    await ref.collection("assessments").doc("asmt_1").set({
+      courseId: "course_1",
+      title: "Midterm 1",
+      type: "midterm",
+      date: "2026-11-20",
+      weight: 30,
+      coveredTopicIds: ["topic_1", "topic_2"],
+      score: 78,
+      maxScore: 100,
+      ...shared,
+      createdAt: past,
+      updatedAt: past,
+    });
+    await ref.collection("planned_sessions").doc("sess_1").set(plannedSessionPayload({ topicIds: ["topic_1"] }));
+  });
+}
+
+test("Delete course: the teacher deletes a course with its topics, assessments and links in one save", async () => {
+  await seedFullCourse();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const ref = teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+  const batch = teacherDb.batch();
+  batch.delete(ref.collection("materials").doc("mat_1"));
+  batch.delete(ref.collection("topics").doc("topic_1"));
+  batch.delete(ref.collection("assessments").doc("asmt_1"));
+  batch.delete(ref.collection("courses").doc("course_1"));
+  await assertSucceeds(batch.commit());
+});
+
+test("Delete topic: the teacher takes it off an assessment and a planned session, then deletes it, in one save", async () => {
+  await seedFullCourse();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const ref = teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+  const now = new Date(Date.now() - 1000);
+  const batch = teacherDb.batch();
+  batch.update(ref.collection("assessments").doc("asmt_1"), { coveredTopicIds: ["topic_2"], updatedAt: now });
+  batch.update(ref.collection("planned_sessions").doc("sess_1"), { topicIds: [], updatedAt: now });
+  batch.delete(ref.collection("topics").doc("topic_1"));
+  await assertSucceeds(batch.commit());
+});
+
+test("Delete topic: the student cannot take a topic off an assessment", async () => {
+  await seedFullCourse();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    studentDb
+      .collection("tutoring_assignments")
+      .doc(ASSIGNMENT_ID)
+      .collection("assessments")
+      .doc("asmt_1")
+      .update({ coveredTopicIds: [], updatedAt: new Date(Date.now() - 1000) })
+  );
+});

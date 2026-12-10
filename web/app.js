@@ -654,40 +654,64 @@ function canAnswerReschedule(r) {
   return uid !== (r.lastActorUid || r.requesterUid);
 }
 
-// Fix 15b: a topic or course may be deleted only when nothing uses it, so no
-// record is left pointing at something that is gone. These return what still
-// uses it, as phrases like "2 assessments"; an empty list means it is unused.
+// Fix 15b: deleting a topic or course. Like deleting a folder, what belongs to it
+// goes too, after a warning that names it all, in one save (all or nothing).
+// Session history blocks a delete, because reports are built from it: session
+// records, the student's comprehension ratings and study logs. A course's planned
+// sessions also block it (they carry the student's alarms; delete them first).
+// Nothing is left pointing at something that is gone.
 function countPhrase(n, one, many) {
   return n > 0 ? [`${n} ${n === 1 ? one : many}`] : [];
 }
 
-function topicUsage(topicId, data) {
-  const has = (list) => (list || []).includes(topicId);
-  return [
-    ...countPhrase(data.assessments.filter((a) => has(a.coveredTopicIds)).length, "assessment", "assessments"),
-    ...countPhrase(data.plannedSessions.filter((s) => has(s.topicIds)).length, "planned session", "planned sessions"),
-    ...countPhrase(data.sessionRecords.filter((r) => has(r.topicIds)).length, "session record", "session records"),
-    ...countPhrase(
-      data.comprehensionEntries.filter((c) => c.topicId === topicId).length,
-      "comprehension rating",
-      "comprehension ratings"
-    )
-  ];
+const overlaps = (list, ids) => (list || []).some((id) => ids.includes(id));
+
+// What deleting a topic would do: `blockers` (history that stops it), and the
+// assessments and planned sessions it must be taken off.
+function topicDeletePlan(topicId, data) {
+  const ids = [topicId];
+  const historyRecords = data.sessionRecords.filter((r) => overlaps(r.topicIds, ids));
+  const ratings = data.comprehensionEntries.filter((c) => c.topicId === topicId);
+  return {
+    blockers: [
+      ...countPhrase(historyRecords.length, "session record", "session records"),
+      ...countPhrase(ratings.length, "comprehension rating", "comprehension ratings")
+    ],
+    assessmentsToUpdate: data.assessments.filter((a) => overlaps(a.coveredTopicIds, ids)),
+    sessionsToUpdate: data.plannedSessions.filter((s) => overlaps(s.topicIds, ids)),
+    topicIds: ids
+  };
 }
 
-// A course's material links do not block deleting it: they are removed with the
-// course (like files inside a folder), after a warning that names them.
-function courseUsage(courseId, data) {
+// What deleting a course would do: `blockers`, and what goes with it. Its topics
+// are also taken off any other assessment or planned session that lists them.
+function courseDeletePlan(courseId, data) {
   const is = (x) => x.courseId === courseId;
-  const has = (list) => (list || []).includes(courseId);
-  return [
-    ...countPhrase(data.topics.filter(is).length, "topic", "topics"),
-    ...countPhrase(data.assessments.filter(is).length, "assessment", "assessments"),
-    ...countPhrase(data.plannedSessions.filter((s) => has(s.courseIds)).length, "planned session", "planned sessions"),
-    ...countPhrase(data.sessionRecords.filter((r) => has(r.courseIds)).length, "session record", "session records"),
-    ...countPhrase(data.comprehensionEntries.filter(is).length, "comprehension rating", "comprehension ratings"),
-    ...countPhrase(data.studyLogs.filter(is).length, "study log", "study logs")
-  ];
+  const topics = data.topics.filter(is);
+  const topicIds = topics.map((t) => t.id);
+  const assessments = data.assessments.filter(is);
+  const touchesCourse = (x) => (x.courseIds || []).includes(courseId) || overlaps(x.topicIds, topicIds);
+  return {
+    blockers: [
+      ...countPhrase(data.plannedSessions.filter((s) => (s.courseIds || []).includes(courseId)).length, "planned session", "planned sessions"),
+      ...countPhrase(data.sessionRecords.filter(touchesCourse).length, "session record", "session records"),
+      ...countPhrase(
+        data.comprehensionEntries.filter((c) => is(c) || topicIds.includes(c.topicId)).length,
+        "comprehension rating",
+        "comprehension ratings"
+      ),
+      ...countPhrase(data.studyLogs.filter(is).length, "study log", "study logs")
+    ],
+    topics,
+    assessments,
+    scoredCount: assessments.filter((a) => a.score !== null && a.score !== undefined).length,
+    materials: data.materials.filter(is),
+    otherAssessmentsToUpdate: data.assessments.filter((a) => !is(a) && overlaps(a.coveredTopicIds, topicIds)),
+    sessionsToUpdate: data.plannedSessions.filter(
+      (s) => !(s.courseIds || []).includes(courseId) && overlaps(s.topicIds, topicIds)
+    ),
+    topicIds
+  };
 }
 
 function joinPhrases(parts) {
@@ -2153,48 +2177,86 @@ function bindLayoutEvents(assignment, role, standings) {
     });
   });
 
-  // Fix 15b: delete a topic or course only when nothing uses it; otherwise say
-  // what is in the way.
+  // Fix 15b: delete a topic or course with what belongs to it, after a warning
+  // that names it all, in one save. Session history blocks it (see courseDeletePlan).
+  const removeTopicsFrom = (batch, col, records, field, topicIds) => {
+    records.forEach((r) =>
+      batch.update(doc(db, "tutoring_assignments", assignment.id, col, r.id), {
+        [field]: (r[field] || []).filter((id) => !topicIds.includes(id)),
+        updatedAt: serverTimestamp()
+      })
+    );
+  };
+  const commitDelete = async (batch, btn, doneMessage, what) => {
+    btn.disabled = true;
+    try {
+      await batch.commit();
+      toast(doneMessage);
+    } catch (e) {
+      console.error(`Could not delete ${what}:`, e);
+      toast("Could not delete. Nothing was changed. Please try again.");
+      btn.disabled = false;
+    }
+  };
+
   document.querySelectorAll(".btn-delete-topic").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const t = (state.data.topics || []).find((x) => x.id === btn.dataset.id);
       if (!t) return;
-      const usedBy = topicUsage(t.id, state.data);
-      if (usedBy.length > 0) {
-        window.alert(`Can't delete the topic "${t.title}": it is used by ${joinPhrases(usedBy)}.\n\nRemove it from those first.`);
+      const plan = topicDeletePlan(t.id, state.data);
+      if (plan.blockers.length > 0) {
+        window.alert(
+          `Can't delete the topic "${t.title}": it is part of the session history (${joinPhrases(plan.blockers)}).`
+        );
         return;
       }
-      if (!window.confirm(`Delete the topic "${t.title}"?\n\nThis can't be undone.`)) return;
-      await deleteWithMessage(doc(db, "tutoring_assignments", assignment.id, "topics", t.id), btn, "Topic deleted");
+      const takenOff = [
+        ...countPhrase(plan.assessmentsToUpdate.length, "assessment", "assessments"),
+        ...countPhrase(plan.sessionsToUpdate.length, "planned session", "planned sessions")
+      ];
+      const note = takenOff.length ? `\n\nIt will be taken off ${joinPhrases(takenOff)} (they stay).` : "";
+      if (!window.confirm(`Delete the topic "${t.title}"?${note}\n\nThis can't be undone.`)) return;
+      const batch = writeBatch(db);
+      removeTopicsFrom(batch, "assessments", plan.assessmentsToUpdate, "coveredTopicIds", plan.topicIds);
+      removeTopicsFrom(batch, "planned_sessions", plan.sessionsToUpdate, "topicIds", plan.topicIds);
+      batch.delete(doc(db, "tutoring_assignments", assignment.id, "topics", t.id));
+      await commitDelete(batch, btn, "Topic deleted", `topic ${t.id}`);
     });
   });
+
   document.querySelectorAll(".btn-delete-course").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const c = (state.data.courses || []).find((x) => x.id === btn.dataset.id);
       if (!c) return;
-      const usedBy = courseUsage(c.id, state.data);
-      if (usedBy.length > 0) {
-        window.alert(`Can't delete ${c.code}: it still has ${joinPhrases(usedBy)}.\n\nDelete or move those first.`);
+      const plan = courseDeletePlan(c.id, state.data);
+      if (plan.blockers.length > 0) {
+        window.alert(
+          `Can't delete ${c.code}: it still has ${joinPhrases(plan.blockers)}.\n\n` +
+            "Session history is kept for reports, and planned sessions must be deleted first."
+        );
         return;
       }
-      // Its material links go with it, in the same save (all or nothing).
-      const links = (state.data.materials || []).filter((m) => m.courseId === c.id);
-      const linkNote = links.length
-        ? `\n\nThis also removes its ${links.length} material ${links.length === 1 ? "link" : "links"}. The files in Google Drive are not deleted.`
+      const goes = [
+        ...countPhrase(plan.topics.length, "topic", "topics"),
+        ...countPhrase(plan.assessments.length, "assessment", "assessments"),
+        ...countPhrase(plan.materials.length, "material link", "material links")
+      ];
+      const scoreNote = plan.scoredCount
+        ? ` ${plan.scoredCount === 1 ? "1 assessment has a score" : `${plan.scoredCount} assessments have scores`} that will be lost.`
         : "";
-      if (!window.confirm(`Delete the course ${c.code} · ${c.title}?${linkNote}\n\nThis can't be undone.`)) return;
-      btn.disabled = true;
-      try {
-        const batch = writeBatch(db);
-        links.forEach((m) => batch.delete(doc(db, "tutoring_assignments", assignment.id, "materials", m.id)));
-        batch.delete(doc(db, "tutoring_assignments", assignment.id, "courses", c.id));
-        await batch.commit();
-        toast(links.length ? `Course and ${links.length} material ${links.length === 1 ? "link" : "links"} deleted` : "Course deleted");
-      } catch (e) {
-        console.error("Could not delete the course:", c.id, e);
-        toast("Could not delete. Nothing was changed. Please try again.");
-        btn.disabled = false;
-      }
+      const driveNote = plan.materials.length ? " The files in Google Drive are not deleted." : "";
+      const note = goes.length ? `\n\nThis also deletes its ${joinPhrases(goes)}.${scoreNote}${driveNote}` : "";
+      if (!window.confirm(`Delete the course ${c.code} · ${c.title}?${note}\n\nThis can't be undone.`)) return;
+      const batch = writeBatch(db);
+      const del = (col, items) =>
+        items.forEach((x) => batch.delete(doc(db, "tutoring_assignments", assignment.id, col, x.id)));
+      del("materials", plan.materials);
+      del("assessments", plan.assessments);
+      del("topics", plan.topics);
+      removeTopicsFrom(batch, "assessments", plan.otherAssessmentsToUpdate, "coveredTopicIds", plan.topicIds);
+      removeTopicsFrom(batch, "planned_sessions", plan.sessionsToUpdate, "topicIds", plan.topicIds);
+      batch.delete(doc(db, "tutoring_assignments", assignment.id, "courses", c.id));
+      await commitDelete(batch, btn, goes.length ? `Course deleted with its ${joinPhrases(goes)}` : "Course deleted", `course ${c.id}`);
     });
   });
 
