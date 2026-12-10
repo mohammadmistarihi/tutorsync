@@ -1087,3 +1087,40 @@ test("Session move: student still can change only his alarm settings", async () 
     sessionRef(studentDb, "sess_1").update({ alarmEnabled: false, updatedAt: new Date(Date.now() - 1000) })
   );
 });
+
+// --- Fix 15a: only the teacher may delete materials and assessments ---
+
+async function seedDeletables() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const ref = ctx.firestore().collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+    await ref.set(baseAssignmentPayload(new Date(Date.now() - 5000)));
+    const shared = {
+      teacherUid: TEACHER_UID,
+      studentUid: STUDENT_UID,
+      supervisorUid: SUPERVISOR_UID,
+      memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    };
+    await ref.collection("materials").doc("mat_1").set({ title: "Week 3", driveUrl: "https://drive.google.com/x", ...shared });
+    await ref.collection("assessments").doc("asmt_1").set({ title: "Midterm 1", score: 78, ...shared });
+  });
+}
+
+for (const [col, id] of [["materials", "mat_1"], ["assessments", "asmt_1"]]) {
+  test(`Delete ${col}: the teacher can delete one`, async () => {
+    await seedDeletables();
+    const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+    await assertSucceeds(
+      teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection(col).doc(id).delete()
+    );
+  });
+
+  test(`Delete ${col}: the student, supervisor and outsiders cannot`, async () => {
+    await seedDeletables();
+    for (const uid of [STUDENT_UID, SUPERVISOR_UID, OUTSIDER_UID]) {
+      const otherDb = testEnv.authenticatedContext(uid).firestore();
+      await assertFails(
+        otherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection(col).doc(id).delete()
+      );
+    }
+  });
+}

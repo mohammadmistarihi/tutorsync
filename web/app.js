@@ -654,6 +654,19 @@ function canAnswerReschedule(r) {
   return uid !== (r.lastActorUid || r.requesterUid);
 }
 
+// Fix 15: delete one document, show the result, and log any failure.
+async function deleteWithMessage(ref, btn, doneMessage) {
+  btn.disabled = true;
+  try {
+    await deleteDoc(ref);
+    toast(doneMessage);
+  } catch (e) {
+    console.error("Could not delete:", ref.path, e);
+    toast("Could not delete. Nothing was changed. Please try again.");
+    btn.disabled = false;
+  }
+}
+
 function baseMembersPayload(a) {
   return {
     teacherUid: a.teacherUid,
@@ -1266,12 +1279,12 @@ function renderTeacherCoursesAndBulkGrades(assignment, standings) {
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Course</th><th>Assessment</th><th>Type</th><th>Date</th><th>Weight</th><th>Score</th><th>Max</th></tr>
+            <tr><th>Course</th><th>Assessment</th><th>Type</th><th>Date</th><th>Weight</th><th>Score</th><th>Max</th><th></th></tr>
           </thead>
           <tbody>
             ${
               assessments.length === 0
-                ? `<tr><td colspan="7" class="muted">No assessments created yet.</td></tr>`
+                ? `<tr><td colspan="8" class="muted">No assessments created yet.</td></tr>`
                 : assessments
                     .map(
                       (a) => `
@@ -1283,6 +1296,7 @@ function renderTeacherCoursesAndBulkGrades(assignment, standings) {
                     <td>${a.weight}%</td>
                     <td><input type="number" step="0.1" class="bulk-score-input" data-id="${esc(a.id)}" value="${a.score ?? ""}" placeholder="Pending" style="width:95px;" /></td>
                     <td>${a.maxScore}</td>
+                    <td><button class="btn btn-outline btn-sm btn-delete-assessment" data-id="${esc(a.id)}" title="Delete this assessment">Delete</button></td>
                   </tr>`
                     )
                     .join("")
@@ -1378,7 +1392,14 @@ function renderTeacherMaterials(assignment, standings) {
                 <strong>${esc(f.label)}</strong>
                 <span class="muted">${items.length ? `${items.length} file(s)` : "Empty"}</span>
               </div>
-              ${items.map((m) => `<div>${materialLinkHtml(m)}</div>`).join("")}
+              ${items
+                .map(
+                  (m) => `<div class="row-between">
+                    <span>${materialLinkHtml(m)}</span>
+                    <button class="btn btn-outline btn-sm btn-delete-material" data-id="${esc(m.id)}" title="Remove this link">Delete</button>
+                  </div>`
+                )
+                .join("")}
             </div>`;
           }).join("")}
         </div>`
@@ -2052,6 +2073,40 @@ function bindLayoutEvents(assignment, role, standings) {
   });
 
   // Reschedule responses
+  // Fix 15a: the teacher can delete a material link or an assessment, after
+  // confirming. Nothing else points at these, so nothing is left dangling.
+  // (A material's Drive file itself is not touched, only the link.)
+  document.querySelectorAll(".btn-delete-material").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const m = (state.data.materials || []).find((x) => x.id === btn.dataset.id);
+      if (!m) return;
+      const ok = window.confirm(
+        `Remove the link "${m.title}"?\n\nThe file in Google Drive is not deleted, only this link. This can't be undone.`
+      );
+      if (!ok) return;
+      await deleteWithMessage(
+        doc(db, "tutoring_assignments", assignment.id, "materials", m.id),
+        btn,
+        "Link removed"
+      );
+    });
+  });
+  document.querySelectorAll(".btn-delete-assessment").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const a = (state.data.assessments || []).find((x) => x.id === btn.dataset.id);
+      if (!a) return;
+      const scoreNote =
+        a.score !== null && a.score !== undefined ? ` Its score (${a.score} / ${a.maxScore}) will be lost.` : "";
+      const ok = window.confirm(`Delete the assessment "${a.title}"?${scoreNote}\n\nThis can't be undone.`);
+      if (!ok) return;
+      await deleteWithMessage(
+        doc(db, "tutoring_assignments", assignment.id, "assessments", a.id),
+        btn,
+        "Assessment deleted"
+      );
+    });
+  });
+
   // Fix 12: approving marks the request approved AND moves the session to the
   // agreed slot (the counter-proposal if there is one, otherwise the proposal),
   // in one batch, so the two can never disagree. Same in TutorRepository.kt
