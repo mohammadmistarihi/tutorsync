@@ -81,6 +81,30 @@ npm.cmd run test:rules
 - `PERMISSION_DENIED` lines in the output are normal: they come from tests that check something is correctly refused.
 - First time on a new computer: run `npm.cmd install` first to download the tools into `node_modules`.
 
+### Put the database rules live (deploy)
+
+Editing `firestore.rules` changes nothing for real until it is deployed. Deploying replaces the live rules on the `ai-studio-android-tutorsyn-…` database. Follow these steps in order:
+
+1. `npm.cmd run test:rules` — every test passes.
+2. Compare the live rules with the last deployed version: Firebase website → Firestore Database → pick the `ai-studio-android-tutorsyn-…` database → **Security** tab. If they differ, someone changed them outside this project — find out why before deploying.
+3. Trial run (checks the rules with Firebase, changes nothing):
+
+   ```powershell
+   npx.cmd firebase deploy --only firestore:rules --project gen-lang-client-0140437376 --dry-run
+   ```
+
+4. Deploy:
+
+   ```powershell
+   npx.cmd firebase deploy --only firestore:rules --project gen-lang-client-0140437376
+   ```
+
+5. Check on the Security tab that the new rules are there, then try the changed behaviour in the portal.
+
+- If the apps must change to work with the new rules, update and commit the apps first, then deploy straight away.
+- To undo: the Security tab keeps earlier versions, and Git has the old file.
+- The Firebase tool must be signed in once per computer: `npx.cmd firebase login`.
+
 ### Upload saved snapshots to GitHub
 
 ```powershell
