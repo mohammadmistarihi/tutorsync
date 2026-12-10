@@ -675,13 +675,14 @@ function topicUsage(topicId, data) {
   ];
 }
 
+// A course's material links do not block deleting it: they are removed with the
+// course (like files inside a folder), after a warning that names them.
 function courseUsage(courseId, data) {
   const is = (x) => x.courseId === courseId;
   const has = (list) => (list || []).includes(courseId);
   return [
     ...countPhrase(data.topics.filter(is).length, "topic", "topics"),
     ...countPhrase(data.assessments.filter(is).length, "assessment", "assessments"),
-    ...countPhrase(data.materials.filter(is).length, "material link", "material links"),
     ...countPhrase(data.plannedSessions.filter((s) => has(s.courseIds)).length, "planned session", "planned sessions"),
     ...countPhrase(data.sessionRecords.filter((r) => has(r.courseIds)).length, "session record", "session records"),
     ...countPhrase(data.comprehensionEntries.filter(is).length, "comprehension rating", "comprehension ratings"),
@@ -2176,8 +2177,24 @@ function bindLayoutEvents(assignment, role, standings) {
         window.alert(`Can't delete ${c.code}: it still has ${joinPhrases(usedBy)}.\n\nDelete or move those first.`);
         return;
       }
-      if (!window.confirm(`Delete the course ${c.code} · ${c.title}?\n\nThis can't be undone.`)) return;
-      await deleteWithMessage(doc(db, "tutoring_assignments", assignment.id, "courses", c.id), btn, "Course deleted");
+      // Its material links go with it, in the same save (all or nothing).
+      const links = (state.data.materials || []).filter((m) => m.courseId === c.id);
+      const linkNote = links.length
+        ? `\n\nThis also removes its ${links.length} material ${links.length === 1 ? "link" : "links"}. The files in Google Drive are not deleted.`
+        : "";
+      if (!window.confirm(`Delete the course ${c.code} · ${c.title}?${linkNote}\n\nThis can't be undone.`)) return;
+      btn.disabled = true;
+      try {
+        const batch = writeBatch(db);
+        links.forEach((m) => batch.delete(doc(db, "tutoring_assignments", assignment.id, "materials", m.id)));
+        batch.delete(doc(db, "tutoring_assignments", assignment.id, "courses", c.id));
+        await batch.commit();
+        toast(links.length ? `Course and ${links.length} material ${links.length === 1 ? "link" : "links"} deleted` : "Course deleted");
+      } catch (e) {
+        console.error("Could not delete the course:", c.id, e);
+        toast("Could not delete. Nothing was changed. Please try again.");
+        btn.disabled = false;
+      }
     });
   });
 
