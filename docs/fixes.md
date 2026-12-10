@@ -225,6 +225,8 @@ Item 8 was invisible because of one of these.
 
 **Fix:** log the error to the console in every one, with a note of what was being attempted.
 
+**Status (10 December 2026): done.** Five were left (fix 8 had already removed one). The three in member sync now log a red error naming the kind of record that could not be read; the two harmless ones (stopping a live update, keeping the cursor in the search box) log a yellow warning. The Android app had none.
+
 ### 21. Timestamps can be backdated, and feedback aggregates are client-written
 
 **File:** `firestore.rules`

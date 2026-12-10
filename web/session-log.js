@@ -493,7 +493,11 @@ export function bindSessionLogEvents({
     const nextInput = document.getElementById("sl-filter-search");
     if (nextInput) {
       nextInput.focus();
-      try { nextInput.setSelectionRange(pos, pos); } catch (_) {}
+      try {
+        nextInput.setSelectionRange(pos, pos);
+      } catch (e) {
+        console.warn("Could not keep the cursor position in the search box:", e);
+      }
     }
   });
   document.getElementById("sl-filter-course")?.addEventListener("change", (e) => {

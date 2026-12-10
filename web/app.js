@@ -200,7 +200,11 @@ function effectiveRole(assignment) {
 
 function clearSubcollectionListeners() {
   for (const unsub of unsubSubcollections) {
-    try { unsub(); } catch (_) {}
+    try {
+      unsub();
+    } catch (e) {
+      console.warn("Could not stop a live update (probably already stopped):", e);
+    }
   }
   unsubSubcollections = [];
 }
@@ -266,7 +270,9 @@ async function syncMemberUidsAcrossAssignment(assignment) {
           });
         }
       });
-    } catch (_) {}
+    } catch (e) {
+      console.error(`Member sync: could not read ${colName} to update their member list:`, e);
+    }
   }
 
   for (const colName of ["session_notes", "incidents"]) {
@@ -289,7 +295,9 @@ async function syncMemberUidsAcrossAssignment(assignment) {
           });
         }
       });
-    } catch (_) {}
+    } catch (e) {
+      console.error(`Member sync: could not read ${colName} to update their member list:`, e);
+    }
   }
 
   for (const colName of ["check_ins", "escalations"]) {
@@ -312,7 +320,9 @@ async function syncMemberUidsAcrossAssignment(assignment) {
           });
         }
       });
-    } catch (_) {}
+    } catch (e) {
+      console.error(`Member sync: could not read ${colName} to update their member list:`, e);
+    }
   }
 
   // Teaching feedback is not touched here: the teacher cannot see or edit it.
