@@ -1232,3 +1232,19 @@ test("Delete topic: the student cannot take a topic off an assessment", async ()
       .update({ coveredTopicIds: [], updatedAt: new Date(Date.now() - 1000) })
   );
 });
+
+// --- Fix 15c: only the teacher may delete a planned session ---
+
+test("Delete planned session: the teacher can delete one", async () => {
+  await seedSessionAndRequest();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertSucceeds(sessionRef(teacherDb, "sess_2").delete());
+});
+
+test("Delete planned session: the student, supervisor and outsiders cannot", async () => {
+  await seedSessionAndRequest();
+  for (const uid of [STUDENT_UID, SUPERVISOR_UID, OUTSIDER_UID]) {
+    const otherDb = testEnv.authenticatedContext(uid).firestore();
+    await assertFails(sessionRef(otherDb, "sess_2").delete());
+  }
+});

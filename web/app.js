@@ -714,6 +714,25 @@ function courseDeletePlan(courseId, data) {
   };
 }
 
+// Fix 15c: what deleting a planned session would do. `blocker` is a reason it
+// cannot be deleted (or ""); `materials` are links attached to it, which stay
+// but lose their link to the session.
+function sessionDeletePlan(sessionId, data) {
+  const s = data.plannedSessions.find((x) => x.id === sessionId);
+  if (!s) return { blocker: "This session no longer exists.", materials: [] };
+  let blocker = "";
+  if (s.status !== "planned" || data.sessionRecords.some((r) => r.plannedSessionId === sessionId)) {
+    blocker = "This session has already started; it is part of the session history.";
+  } else if (
+    data.rescheduleRequests.some(
+      (r) => r.plannedSessionId === sessionId && (r.state === "requested" || r.state === "counter_proposed")
+    )
+  ) {
+    blocker = "Answer the open reschedule request for this session first.";
+  }
+  return { blocker, materials: data.materials.filter((m) => m.plannedSessionId === sessionId) };
+}
+
 function joinPhrases(parts) {
   return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
@@ -1238,11 +1257,11 @@ function renderTeacherPlan(assignment) {
 
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Date</th><th>Time</th><th>Duration</th><th>Type</th><th>Course</th><th>Status</th></tr></thead>
+                <thead><tr><th>Date</th><th>Time</th><th>Duration</th><th>Type</th><th>Course</th><th>Status</th><th></th></tr></thead>
                 <tbody>
                   ${
                     sessions.length === 0
-                      ? `<tr><td colspan="6" class="muted">No slots in this week's plan yet.</td></tr>`
+                      ? `<tr><td colspan="7" class="muted">No slots in this week's plan yet.</td></tr>`
                       : sessions
                           .map((s) => {
                             const cText = (s.courseIds || []).map((id) => courseMap[id]?.code || "").filter(Boolean).join(", ");
@@ -1253,6 +1272,7 @@ function renderTeacherPlan(assignment) {
                               <td>${esc(s.sessionType)}</td>
                               <td>${esc(cText || "General")}</td>
                               <td><span class="pill">${esc(s.status)}</span></td>
+                              <td><button class="btn btn-outline btn-sm btn-delete-session" data-id="${esc(s.id)}" title="Delete this session">Delete</button></td>
                             </tr>`;
                           })
                           .join("")
@@ -2257,6 +2277,42 @@ function bindLayoutEvents(assignment, role, standings) {
       removeTopicsFrom(batch, "planned_sessions", plan.sessionsToUpdate, "topicIds", plan.topicIds);
       batch.delete(doc(db, "tutoring_assignments", assignment.id, "courses", c.id));
       await commitDelete(batch, btn, goes.length ? `Course deleted with its ${joinPhrases(goes)}` : "Course deleted", `course ${c.id}`);
+    });
+  });
+
+  // Fix 15c: delete a planned session that has not started. Answered reschedule
+  // requests stay as the record of what was agreed. Attached material links stay
+  // with their course. The student's alarm is removed by the Android app.
+  document.querySelectorAll(".btn-delete-session").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const s = (state.data.plannedSessions || []).find((x) => x.id === btn.dataset.id);
+      if (!s) return;
+      const plan = sessionDeletePlan(s.id, state.data);
+      if (plan.blocker) {
+        window.alert(`Can't delete the session on ${s.date} at ${s.startTime}: ${plan.blocker}`);
+        return;
+      }
+      const courseCodes = (s.courseIds || [])
+        .map((id) => state.data.courses.find((c) => c.id === id)?.code)
+        .filter(Boolean)
+        .join(", ");
+      const linkNote = plan.materials.length
+        ? `\n\nIts ${plan.materials.length === 1 ? "material link stays" : `${plan.materials.length} material links stay`} with the course.`
+        : "";
+      const ok = window.confirm(
+        `Delete the session on ${s.date} at ${s.startTime}${courseCodes ? ` (${courseCodes})` : ""}?\n\n` +
+          `The student's alarm for it will be removed.${linkNote}\n\nThis can't be undone.`
+      );
+      if (!ok) return;
+      const batch = writeBatch(db);
+      plan.materials.forEach((m) =>
+        batch.update(doc(db, "tutoring_assignments", assignment.id, "materials", m.id), {
+          plannedSessionId: "",
+          updatedAt: serverTimestamp()
+        })
+      );
+      batch.delete(doc(db, "tutoring_assignments", assignment.id, "planned_sessions", s.id));
+      await commitDelete(batch, btn, "Session deleted", `session ${s.id}`);
     });
   });
 
