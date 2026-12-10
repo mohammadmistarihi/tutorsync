@@ -41,7 +41,7 @@ Every item below now has a **Status** line under its fix. This table is the summ
 Also done, outside the list: no two courses in the same semester may share a code or a title (`dfe5646`).
 
 **Still open** (details under each item):
-- **Group E** at the end of the list: items 23–31, found in the handover check.
+- **Group E** at the end of the list: items 23–32, found in the handover check. Item 23 concerns the visibility model.
 - 10: a server function to delete a workspace, so it no longer has to be done by hand.
 - 13: notifications.
 - 14: real offline saving.
@@ -323,7 +323,15 @@ The fallback returns `["student"]`. The database rules would block the data anyw
 
 A full check before handing the project over: all 75 rules tests, the 20 Android unit tests and the 16 calculation cases (run against both copies) pass, and no secrets, silent errors or unescaped page output were found. These are the problems it turned up. None is fixed yet. Each is written, like the items above, so it can be handed to Claude Code on its own.
 
-### 23. The comprehension check can use an old rating instead of the latest
+### 23. The semester report draft tells the supervisor how many behaviour notes there are
+
+**Files:** `buildDescriptiveReportDraft` in `web/analytics.js` and `TutorAnalytics.kt`. The report is saved on the workspace (`descriptiveReportText`) and shown on the supervisor's Semester Deliverables tab (`renderSupervisorDeliverables` in `web/app.js`).
+
+The Auto-Draft button writes a line such as *"Session notes logged: 3 positive observations, 5 exception notes."* If the teacher saves the draft as it is, the supervisor can read that line, although behaviour notes must never be visible to the supervisor (specification, section 6; CLAUDE.md). Only the counts go, not the notes themselves, but how many concern notes a student has is exactly what that rule protects. The specification's own idea for an AI-drafted report (section 9) also lists behaviour notes as a source, so the two parts of the specification disagree.
+
+**Fix:** remove the behaviour-notes line from the draft in both copies of the calculations, unless the owner decides the report may mention them. The teacher can still write anything by hand.
+
+### 24. The comprehension check can use an old rating instead of the latest
 
 **Files:** `web/analytics.js` and `TutorAnalytics.kt` (`computeCourseStandings`, the `latestCompByTopic` lookup)
 
@@ -333,7 +341,7 @@ Shown by running it: the same two ratings of one topic, an older "Unclear" and a
 
 **Fix:** for each topic, use the rating with the newest `createdAt`. Make the same change in both files (the calculations exist twice), and add a test to `TutorAnalyticsTest.kt` and `web/analytics.test.js` that gives the same answer whichever order the ratings come in.
 
-### 24. The web portal cannot ask to move a session
+### 25. The web portal cannot ask to move a session
 
 **Files:** `web/app.js` (Reschedule tab); compare `createRescheduleRequest` in `TutorRepository.kt` and the request dialog in `FeedbackAndScheduleScreen.kt`
 
@@ -341,7 +349,7 @@ On Android, the teacher and the student can ask to move a session. On the web no
 
 **Fix:** add an "ask to move a session" form to the web that writes the request exactly as `createRescheduleRequest` does. The database rules already allow it.
 
-### 25. On the web, a session's start time cannot be corrected
+### 26. On the web, a session's start time cannot be corrected
 
 **Files:** `web/session-log.js` (the history list's duration buttons); compare the timestamp dialog in `PlanAndTodayScreen.kt`
 
@@ -349,17 +357,17 @@ The specification says timestamps must be editable after the fact (5.2). The web
 
 **Fix:** add a start-time correction to the web history list, like Android's.
 
-### 26. Escalation evidence ignores ageing and leaves out when the student was spoken to
+### 27. Escalation evidence ignores ageing and leaves out when the student was spoken to
 
 **Files:** `web/app.js` (`form-escalation`), `FeedbackAndScheduleScreen.kt` (escalation dialog)
 
 - Both apps attach every incident that is not voided, including ones older than the ageing window. The specification says old incidents stop counting ("a rough patch in October should not follow the student into December", 5.4).
 - The specification says the case includes "the date he was spoken to". Both apps attach the check-in's note but not its date.
-- The web attaches the note of an arbitrary check-in, because its list is not sorted (see 29). Android uses the latest.
+- The web attaches the note of an arbitrary check-in, because its list is not sorted (see 30). Android uses the latest.
 
 **Fix:** the owner decides whether incidents older than the ageing window belong in the evidence (the specification suggests not). Attach the date and note of the latest check-in. Same change in both apps.
 
-### 27. The supervisor can read check-ins without an escalation — decision needed
+### 28. The supervisor can read check-ins without an escalation — decision needed
 
 **Files:** `firestore.rules` (`check_ins`); the member lists written by both apps (`form-checkin` in `web/app.js`, `logCheckIn` in `TutorRepository.kt`) and the member sync (fix 18)
 
@@ -367,15 +375,15 @@ Check-ins (the teacher's note that he spoke to the student about a pattern) are 
 
 **Fix:** the owner decides who should see check-ins before an escalation. If that changes, update the rules, both apps' member lists and the member sync, add tests, and deploy.
 
-### 28. No test locks in that incidents are hidden from the supervisor
+### 29. No test locks in that incidents are hidden from the supervisor
 
 **File:** `firestore.test.js`
 
 The rules do hide incidents from the supervisor, but the "Visibility matrix" test covers behaviour notes, escalations and teaching feedback only. A later change could expose incidents without any test failing.
 
-**Fix:** add tests that the supervisor cannot list or read incidents (and check-ins, once 27 is decided). This protects the visibility model during any rewrite.
+**Fix:** add tests that the supervisor cannot list or read incidents (and check-ins, once 28 is decided). This protects the visibility model during any rewrite.
 
-### 29. The web shows several lists in random order
+### 30. The web shows several lists in random order
 
 **File:** `web/app.js`
 
@@ -383,7 +391,7 @@ Firestore returns records in document-ID order, which is effectively random, unl
 
 **Fix:** sort newest first before showing or picking, as Android does (by `occurredAtMs`, or `createdAt` where there is no occurred time).
 
-### 30. A new member sees older records only after the teacher next opens the workspace
+### 31. A new member sees older records only after the teacher next opens the workspace
 
 **Files:** `syncMemberUidsAcrossAssignment` in `web/app.js` and `TutorRepository.kt`
 
@@ -391,7 +399,7 @@ Who may see a record is stored on the record itself (`memberUids`). When a stude
 
 **Fix:** for now, after someone joins, the teacher opens the workspace once (web or phone). Longer term: a server function that runs when someone joins.
 
-### 31. Housekeeping
+### 32. Housekeeping
 
 - `README.md` was AI Studio's template and wrong for this project (it asked for a Gemini key the app does not use). Replaced at handover; the original is kept in `docs/ai-studio-original-readme.md`.
 - `.env.example` and `metadata.json` are AI Studio leftovers that mention Gemini. The app does not use Gemini. Kept; harmless.
