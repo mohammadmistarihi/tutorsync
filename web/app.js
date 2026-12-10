@@ -765,6 +765,20 @@ function sessionDeletePlan(sessionId, data) {
   return { blocker, materials: data.materials.filter((m) => m.plannedSessionId === sessionId) };
 }
 
+// A course in the same semester with the same code or the same title, ignoring
+// capitals and extra spaces; null if there is none. Same rule in
+// CoursesAndGradesScreen.kt.
+function findDuplicateCourse(courses, code, title, semester) {
+  const norm = (v) => (v || "").toString().trim().replace(/\s+/g, " ").toUpperCase();
+  return (
+    (courses || []).find(
+      (c) =>
+        norm(c.semester) === norm(semester) &&
+        (norm(c.code) === norm(code) || (norm(title) !== "" && norm(c.title) === norm(title)))
+    ) || null
+  );
+}
+
 function joinPhrases(parts) {
   return parts.length <= 1 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
@@ -2087,11 +2101,23 @@ function bindLayoutEvents(assignment, role, standings) {
   document.getElementById("form-add-course")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
+    const code = fd.get("code").toString().trim().toUpperCase().slice(0, 32);
+    const semester = fd.get("semester").toString().trim().slice(0, 60);
+    const title = fd.get("title").toString().trim().slice(0, 120);
+    // No two courses with the same code or title in the same semester (same check on Android).
+    const twin = findDuplicateCourse(state.data.courses, code, title, semester);
+    if (twin) {
+      window.alert(
+        `${twin.semester} already has ${twin.code} · ${twin.title}.\n\n` +
+          "Use that course, or change the code, title or semester."
+      );
+      return;
+    }
     await addDoc(collection(db, "tutoring_assignments", assignment.id, "courses"), {
-      title: fd.get("title").toString().slice(0, 120),
-      code: fd.get("code").toString().toUpperCase().slice(0, 32),
+      title,
+      code,
       instructor: "",
-      semester: fd.get("semester").toString().slice(0, 60),
+      semester,
       schedule: fd.get("schedule").toString().slice(0, 120),
       targetGrade: Number(fd.get("targetGrade") || 90),
       driveRootUrl: "",

@@ -437,12 +437,30 @@ fun CoursesAndGradesScreen(
         var semester by remember { mutableStateOf("Fall 2026") }
         var schedule by remember { mutableStateOf("Sat/Mon 5:00 PM") }
         var target by remember { mutableStateOf("90") }
+        // No two courses in the same semester with the same code or the same
+        // title, ignoring capitals and extra spaces. Same rule on the web
+        // (findDuplicateCourse).
+        val norm = { s: String -> s.trim().replace(Regex("\\s+"), " ").uppercase() }
+        val twin = bundle.courses.firstOrNull {
+            norm(it.semester) == norm(semester) && (
+                (code.isNotBlank() && norm(it.code) == norm(code)) ||
+                    (title.isNotBlank() && norm(it.title) == norm(title))
+                )
+        }
 
         AlertDialog(
             onDismissRequest = { showAddCourseDialog = false },
             title = { Text("Add Course") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (twin != null) {
+                        Text(
+                            "${twin.semester} already has ${twin.code} · ${twin.title}. " +
+                                "Use that course, or change the code, title or semester.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Course Title") }, singleLine = true)
                     OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Course Code (e.g. MATH101)") }, singleLine = true)
                     OutlinedTextField(value = instructor, onValueChange = { instructor = it }, label = { Text("Instructor (optional)") }, singleLine = true)
@@ -459,7 +477,7 @@ fun CoursesAndGradesScreen(
                         )
                         showAddCourseDialog = false
                     },
-                    enabled = title.isNotBlank() && code.isNotBlank()
+                    enabled = title.isNotBlank() && code.isNotBlank() && twin == null
                 ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showAddCourseDialog = false }) { Text("Cancel") } }
