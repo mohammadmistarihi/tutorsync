@@ -207,6 +207,8 @@ Android updates documents one at a time across fifteen collections, waiting for 
 
 **Fix:** batch on Android too, and split both into chunks of 400.
 
+**Status (10 December 2026): done.** Both apps collect the member-list updates and save them in batches of up to 400, one after another. The sync is safe to repeat, so if one batch fails, the next time the teacher opens the workspace finishes the job; the web now shows such a failure as an error in the console.
+
 ### 19. The same logic is written twice, in two languages
 
 **Files:** `web/analytics.js` and `TutorAnalytics.kt`

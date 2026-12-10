@@ -24,6 +24,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -391,19 +392,22 @@ class TutorRepository(
                 "reschedule_requests", "materials", "teaching_feedback_monthly", "study_logs"
             )
             val baseRef = db.collection("tutoring_assignments").document(assignment.id)
+            // Fix 18: collect the updates, then save them in batches of 400
+            // (Firestore refuses more than 500 in one batch). Same on the web.
+            val updates = mutableListOf<Pair<DocumentReference, Map<String, Any>>>()
             for (col in sharedCols) {
                 val snap = baseRef.collection(col).whereArrayContains("memberUids", uid).get().await()
                 for (doc in snap.documents) {
                     val existingMembers = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
                     if (existingMembers.toSet() != allMembers.toSet()) {
-                        doc.reference.update(
-                            mapOf(
+                        updates.add(
+                            doc.reference to mapOf(
                                 "studentUid" to assignment.studentUid,
                                 "supervisorUid" to assignment.supervisorUid,
                                 "memberUids" to allMembers,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
-                        ).await()
+                        )
                     }
                 }
             }
@@ -417,7 +421,7 @@ class TutorRepository(
                             "memberUids" to teacherStudentMembers
                         )
                         if (col == "incidents") payload["updatedAt"] = FieldValue.serverTimestamp()
-                        doc.reference.update(payload).await()
+                        updates.add(doc.reference to payload)
                     }
                 }
             }
@@ -431,9 +435,14 @@ class TutorRepository(
                             "memberUids" to teacherSupervisorMembers
                         )
                         if (col == "escalations") payload["updatedAt"] = FieldValue.serverTimestamp()
-                        doc.reference.update(payload).await()
+                        updates.add(doc.reference to payload)
                     }
                 }
+            }
+            for (part in updates.chunked(400)) {
+                val batch = db.batch()
+                for ((ref, data) in part) batch.update(ref, data)
+                batch.commit().await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

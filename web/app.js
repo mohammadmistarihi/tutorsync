@@ -209,6 +209,27 @@ function resetDataState() {
   for (const key of Object.keys(state.data)) state.data[key] = [];
 }
 
+// Fix 18: Firestore refuses a batch of more than 500 saves, so long lists of
+// updates are saved in chunks of 400, one batch after another. Only for saves
+// that are safe to repeat (if a chunk fails, the next run finishes the job).
+const CHUNK_SIZE = 400;
+function chunk(list, size = CHUNK_SIZE) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+async function commitInChunks(updates, what) {
+  for (const part of chunk(updates)) {
+    const batch = writeBatch(db);
+    part.forEach(({ ref, data }) => batch.update(ref, data));
+    try {
+      await batch.commit();
+    } catch (e) {
+      console.error(`Could not save part of the ${what} (${part.length} records):`, e);
+    }
+  }
+}
+
 async function syncMemberUidsAcrossAssignment(assignment) {
   if (!assignment || !state.user || assignment.teacherUid !== state.user.uid) return;
   const allMembers = [assignment.teacherUid, assignment.studentUid, assignment.supervisorUid].filter(Boolean);
@@ -221,8 +242,8 @@ async function syncMemberUidsAcrossAssignment(assignment) {
     "materials", "teaching_feedback_monthly", "study_logs"
   ];
 
-  const batch = writeBatch(db);
-  let ops = 0;
+  // Fix 18: collect the updates, then save them in chunks (see commitInChunks).
+  const updates = [];
 
   for (const colName of sharedCols) {
     try {
@@ -235,12 +256,14 @@ async function syncMemberUidsAcrossAssignment(assignment) {
       snap.forEach((d) => {
         const cur = d.data().memberUids || [];
         if (cur.length !== allMembers.length || !allMembers.every((u) => cur.includes(u))) {
-          batch.update(d.ref, {
-            studentUid: assignment.studentUid || "",
-            supervisorUid: assignment.supervisorUid || "",
-            memberUids: allMembers
+          updates.push({
+            ref: d.ref,
+            data: {
+              studentUid: assignment.studentUid || "",
+              supervisorUid: assignment.supervisorUid || "",
+              memberUids: allMembers
+            }
           });
-          ops++;
         }
       });
     } catch (_) {}
@@ -257,11 +280,13 @@ async function syncMemberUidsAcrossAssignment(assignment) {
       snap.forEach((d) => {
         const cur = d.data().memberUids || [];
         if (cur.length !== tsMembers.length || !tsMembers.every((u) => cur.includes(u))) {
-          batch.update(d.ref, {
-            studentUid: assignment.studentUid || "",
-            memberUids: tsMembers
+          updates.push({
+            ref: d.ref,
+            data: {
+              studentUid: assignment.studentUid || "",
+              memberUids: tsMembers
+            }
           });
-          ops++;
         }
       });
     } catch (_) {}
@@ -278,11 +303,13 @@ async function syncMemberUidsAcrossAssignment(assignment) {
       snap.forEach((d) => {
         const cur = d.data().memberUids || [];
         if (cur.length !== tSupMembers.length || !tSupMembers.every((u) => cur.includes(u))) {
-          batch.update(d.ref, {
-            supervisorUid: assignment.supervisorUid || "",
-            memberUids: tSupMembers
+          updates.push({
+            ref: d.ref,
+            data: {
+              supervisorUid: assignment.supervisorUid || "",
+              memberUids: tSupMembers
+            }
           });
-          ops++;
         }
       });
     } catch (_) {}
@@ -291,13 +318,7 @@ async function syncMemberUidsAcrossAssignment(assignment) {
   // Teaching feedback is not touched here: the teacher cannot see or edit it.
   // The student's app catches it up instead (catchUpFeedbackForSupervisor, fix 8).
 
-  if (ops > 0) {
-    try {
-      await batch.commit();
-    } catch (e) {
-      console.warn("Member sync batch partial/skipped:", e?.message);
-    }
-  }
+  await commitInChunks(updates, "member sync");
 }
 
 // Fix 8: feedback the student wrote before the supervisor joined names no

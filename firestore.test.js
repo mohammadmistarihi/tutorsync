@@ -1275,3 +1275,37 @@ test("Clear score: an empty (null) score is still refused", async () => {
   const ref = teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID).collection("assessments").doc("asmt_1");
   await assertFails(ref.update({ score: null, updatedAt: new Date(Date.now() - 1000) }));
 });
+
+// --- Fix 18: member sync is saved in chunks of 400; a full chunk is accepted ---
+
+test("Member sync: a batch of 450 member-list updates by the teacher is accepted", async () => {
+  const past = new Date(Date.now() - 5000);
+  const before = { teacherUid: TEACHER_UID, studentUid: STUDENT_UID, supervisorUid: "", memberUids: [TEACHER_UID, STUDENT_UID] };
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const ref = ctx.firestore().collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+    await ref.set(baseAssignmentPayload(past));
+    const seed = ctx.firestore().batch();
+    for (let i = 0; i < 450; i++) {
+      seed.set(ref.collection("courses").doc(`course_${i}`), {
+        title: `Course ${i}`,
+        code: `C${i}`,
+        semester: "Fall 2026",
+        ...before,
+        createdAt: past,
+        updatedAt: past,
+      });
+    }
+    await seed.commit();
+  });
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  const ref = teacherDb.collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+  const batch = teacherDb.batch();
+  for (let i = 0; i < 450; i++) {
+    batch.update(ref.collection("courses").doc(`course_${i}`), {
+      studentUid: STUDENT_UID,
+      supervisorUid: SUPERVISOR_UID,
+      memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    });
+  }
+  await assertSucceeds(batch.commit());
+});
