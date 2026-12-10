@@ -371,6 +371,9 @@ data class RescheduleRequest(
     val counterDate: String = "",
     val counterTime: String = "",
     val responseNote: String = "",
+    // Fix 9: who made the last move (the request, or a counter-proposal).
+    // Blank on older requests, which count the requester as the last actor.
+    val lastActorUid: String = "",
     val teacherUid: String = "",
     val studentUid: String = "",
     val supervisorUid: String = "",

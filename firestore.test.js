@@ -655,6 +655,7 @@ test("Academic workflow: courses, topics, assessments, plans, sessions, reschedu
     tRef.collection("reschedule_requests").doc("req_1").update({
       state: "approved",
       responseNote: "Confirmed for Sunday 6pm",
+      lastActorUid: TEACHER_UID,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -809,4 +810,130 @@ test("Feedback: student files feedback the way the app does (real supervisor)", 
   await seedFeedbackBeforeSupervisorJoined();
   const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
   await assertSucceeds(feedbackRef(studentDb, "fb_new").set(feedbackPayload()));
+});
+
+// --- Fix 9: reschedule requests: whoever acted last waits; the other person answers ---
+
+function reschedulePayload(overrides = {}) {
+  const past = new Date(Date.now() - 5000);
+  return {
+    plannedSessionId: "sess_1",
+    requesterRole: "student",
+    requesterUid: STUDENT_UID,
+    originalSlot: "2026-11-28 17:00",
+    proposedDate: "2026-11-29",
+    proposedTime: "18:00",
+    reason: "Lab ran late",
+    state: "requested",
+    teacherUid: TEACHER_UID,
+    studentUid: STUDENT_UID,
+    supervisorUid: SUPERVISOR_UID,
+    memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    createdAt: past,
+    updatedAt: past,
+    ...overrides,
+  };
+}
+
+async function seedRescheduleRequest(overrides = {}) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const ref = db.collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+    await ref.set(baseAssignmentPayload(new Date(Date.now() - 5000)));
+    await ref.collection("reschedule_requests").doc("req_9").set(reschedulePayload(overrides));
+  });
+}
+
+function rescheduleRef(db) {
+  return db
+    .collection("tutoring_assignments")
+    .doc(ASSIGNMENT_ID)
+    .collection("reschedule_requests")
+    .doc("req_9");
+}
+
+function answer(uid, fields) {
+  return { ...fields, lastActorUid: uid, updatedAt: new Date(Date.now() - 1000) };
+}
+
+test("Reschedule: the student cannot approve his own request", async () => {
+  await seedRescheduleRequest();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(rescheduleRef(studentDb).update(answer(STUDENT_UID, { state: "approved" })));
+});
+
+test("Reschedule: the teacher cannot approve his own request", async () => {
+  await seedRescheduleRequest({ requesterRole: "teacher", requesterUid: TEACHER_UID });
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertFails(rescheduleRef(teacherDb).update(answer(TEACHER_UID, { state: "approved" })));
+});
+
+test("Reschedule: the other person can approve", async () => {
+  await seedRescheduleRequest();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertSucceeds(rescheduleRef(teacherDb).update(answer(TEACHER_UID, { state: "approved" })));
+});
+
+test("Reschedule: after a counter-proposal, the counter-proposer cannot approve it", async () => {
+  await seedRescheduleRequest({
+    state: "counter_proposed",
+    counterDate: "2026-11-30",
+    counterTime: "17:00",
+    lastActorUid: TEACHER_UID,
+  });
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertFails(rescheduleRef(teacherDb).update(answer(TEACHER_UID, { state: "approved" })));
+});
+
+test("Reschedule: after a counter-proposal, the original requester can approve it", async () => {
+  await seedRescheduleRequest({
+    state: "counter_proposed",
+    counterDate: "2026-11-30",
+    counterTime: "17:00",
+    lastActorUid: TEACHER_UID,
+  });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(rescheduleRef(studentDb).update(answer(STUDENT_UID, { state: "approved" })));
+});
+
+test("Reschedule: an approved request is final", async () => {
+  await seedRescheduleRequest({ state: "approved", lastActorUid: TEACHER_UID });
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(rescheduleRef(studentDb).update(answer(STUDENT_UID, { state: "declined" })));
+});
+
+test("Reschedule: a response cannot rewrite the proposed date", async () => {
+  await seedRescheduleRequest();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertFails(
+    rescheduleRef(teacherDb).update(
+      answer(TEACHER_UID, { state: "approved", proposedDate: "2026-12-25" })
+    )
+  );
+});
+
+test("Reschedule: a response that does not record who answered is refused", async () => {
+  await seedRescheduleRequest();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertFails(
+    rescheduleRef(teacherDb).update({ state: "approved", updatedAt: new Date(Date.now() - 1000) })
+  );
+});
+
+test("Reschedule: the supervisor cannot answer", async () => {
+  await seedRescheduleRequest();
+  const supervisorDb = testEnv.authenticatedContext(SUPERVISOR_UID).firestore();
+  await assertFails(rescheduleRef(supervisorDb).update(answer(SUPERVISOR_UID, { state: "approved" })));
+});
+
+test("Reschedule: the teacher's member sync still works", async () => {
+  await seedRescheduleRequest({ supervisorUid: "", memberUids: [TEACHER_UID, STUDENT_UID] });
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertSucceeds(
+    rescheduleRef(teacherDb).update({
+      studentUid: STUDENT_UID,
+      supervisorUid: SUPERVISOR_UID,
+      memberUids: [TEACHER_UID, STUDENT_UID, SUPERVISOR_UID],
+    })
+  );
 });

@@ -252,10 +252,16 @@ fun FeedbackAndScheduleScreen(
                             }
                         }
 
-                        val canRespond = (isTeacher && req.requesterRole == "student" && req.state == "requested") ||
-                            (isStudent && req.requesterRole == "teacher" && req.state == "requested") ||
-                            (isStudent && req.state == "counter_proposed") ||
-                            (isTeacher && req.state == "counter_proposed")
+                        // Fix 9: whoever acted last waits; the other person (teacher or
+                        // student) answers. Older requests without lastActorUid count the
+                        // requester as the last actor. The database rules enforce the same.
+                        // Same in web/app.js (canAnswerReschedule).
+                        val me = viewModel.currentUserId
+                        val lastActor = req.lastActorUid.ifBlank { req.requesterUid }
+                        val canRespond = (isTeacher || isStudent) &&
+                            (req.state == "requested" || req.state == "counter_proposed") &&
+                            (me == req.teacherUid || me == req.studentUid) &&
+                            me != lastActor
 
                         if (canRespond) {
                             Spacer(modifier = Modifier.height(10.dp))

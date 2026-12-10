@@ -627,6 +627,21 @@ function inviteCodesHtml(assignment, role) {
     : "");
 }
 
+// Fix 9: whoever acted last on a reschedule request waits; the other person
+// (teacher or student) answers. Older requests without lastActorUid count the
+// requester as the last actor. The database rules enforce the same thing.
+// Same in FeedbackAndScheduleScreen.kt.
+function isOpenReschedule(r) {
+  return r.state === "requested" || r.state === "counter_proposed";
+}
+
+function canAnswerReschedule(r) {
+  const uid = state.user?.uid;
+  if (!uid || !isOpenReschedule(r)) return false;
+  if (uid !== r.teacherUid && uid !== r.studentUid) return false;
+  return uid !== (r.lastActorUid || r.requesterUid);
+}
+
 function baseMembersPayload(a) {
   return {
     teacherUid: a.teacherUid,
@@ -981,12 +996,19 @@ function renderTeacherOverview(assignment, correlation) {
                 </div>
                 <div class="muted">Original: ${esc(r.originalSlot)} · Reason: ${esc(r.reason)}</div>
                 ${
-                  r.state === "requested"
+                  r.state === "counter_proposed" && r.counterDate
+                    ? `<div class="muted">Counter-proposal: ${esc(r.counterDate)} at ${esc(r.counterTime || "")}</div>`
+                    : ""
+                }
+                ${
+                  canAnswerReschedule(r)
                     ? `<div class="row-gap" style="margin-top:8px;">
                         <button class="btn btn-primary btn-sm btn-resched-approve" data-id="${esc(r.id)}">Approve</button>
                         <button class="btn btn-outline btn-sm btn-resched-decline" data-id="${esc(r.id)}">Decline</button>
                       </div>`
-                    : ""
+                    : isOpenReschedule(r)
+                      ? `<div class="muted" style="margin-top:8px;">Waiting for the other person to answer.</div>`
+                      : ""
                 }
               </div>`
                 )
@@ -2022,6 +2044,7 @@ function bindLayoutEvents(assignment, role, standings) {
     btn.addEventListener("click", async () => {
       await updateDoc(doc(db, "tutoring_assignments", assignment.id, "reschedule_requests", btn.dataset.id), {
         state: "approved",
+        lastActorUid: state.user.uid,
         updatedAt: serverTimestamp()
       });
       toast("Reschedule approved");
@@ -2031,6 +2054,7 @@ function bindLayoutEvents(assignment, role, standings) {
     btn.addEventListener("click", async () => {
       await updateDoc(doc(db, "tutoring_assignments", assignment.id, "reschedule_requests", btn.dataset.id), {
         state: "declined",
+        lastActorUid: state.user.uid,
         updatedAt: serverTimestamp()
       });
       toast("Reschedule declined");

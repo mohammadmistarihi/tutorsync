@@ -1141,16 +1141,22 @@ class TutorRepository(
         val baseRef = db.collection("tutoring_assignments").document(assignmentId)
         val reqRef = baseRef.collection("reschedule_requests").document(request.id)
         return try {
-            requireUserId()
-            reqRef.update(
-                mapOf(
-                    "state" to newState,
-                    "counterDate" to counterDate.take(20),
-                    "counterTime" to counterTime.take(10),
-                    "responseNote" to responseNote.trim().take(300),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val uid = requireUserId()
+            // Fix 9: record who answered, so the other person answers next (the
+            // database rules require it). Only a counter-proposal sets new counter
+            // fields; approving a counter-proposal keeps the date that was agreed.
+            // Same in web/app.js.
+            val answer = mutableMapOf<String, Any>(
+                "state" to newState,
+                "responseNote" to responseNote.trim().take(300),
+                "lastActorUid" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (newState == "counter_proposed") {
+                answer["counterDate"] = counterDate.take(20)
+                answer["counterTime"] = counterTime.take(10)
+            }
+            reqRef.update(answer).await()
 
             if (newState == "approved") {
                 val targetDate = request.counterDate.ifBlank { request.proposedDate }

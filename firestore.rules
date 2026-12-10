@@ -310,10 +310,33 @@ service cloud.firestore {
              isValidOptStr(data, 'counterDate', 20) &&
              isValidOptStr(data, 'counterTime', 10) &&
              isValidOptStr(data, 'responseNote', 300) &&
+             isValidOptStr(data, 'lastActorUid', 128) &&
              isValidStr(data, 'teacherUid', 1, 128) &&
              isValidStr(data, 'studentUid', 1, 128) &&
              isValidOptStr(data, 'supervisorUid', 128) &&
              isValidMemberList(data);
+    }
+
+    // Fix 9: answering a reschedule request (approve, decline, counter-propose).
+    // Whoever acted last waits; only the other party (teacher or student) answers.
+    // Older requests without lastActorUid count the requester as the last actor.
+    // Approved and declined are final. An answer changes only the answer fields,
+    // never the original proposal, and records who answered.
+    function isRescheduleAnswer() {
+      return (request.auth.uid == existing().teacherUid || request.auth.uid == existing().studentUid) &&
+             request.auth.uid != existing().get('lastActorUid', existing().requesterUid) &&
+             existing().state in ['requested', 'counter_proposed'] &&
+             incoming().state in ['approved', 'declined', 'counter_proposed'] &&
+             incoming().lastActorUid == request.auth.uid &&
+             isValidTimestamp(incoming().updatedAt) &&
+             incoming().diff(existing()).affectedKeys()
+               .hasOnly(['state', 'counterDate', 'counterTime', 'responseNote', 'updatedAt', 'lastActorUid']);
+    }
+
+    // The teacher's app keeps the member fields up to date when someone joins.
+    function isRescheduleMemberSync() {
+      return request.auth.uid == existing().teacherUid &&
+             incoming().diff(existing()).affectedKeys().hasOnly(['studentUid', 'supervisorUid', 'memberUids']);
     }
 
     function isValidMaterial(data) {
@@ -678,15 +701,17 @@ service cloud.firestore {
                          incoming().requesterUid == request.auth.uid &&
                          (incoming().teacherUid == request.auth.uid || incoming().studentUid == request.auth.uid) &&
                          incoming().state == 'requested' &&
+                         (!('lastActorUid' in incoming()) || incoming().lastActorUid == request.auth.uid) &&
                          isParentMember(assignmentId);
+        // Fix 9: an update is either an ANSWER or the teacher's MEMBER SYNC.
+        // Who the request is between, and who made it, never change.
         allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(requestId) &&
                          isValidRescheduleRequest(incoming()) &&
                          incoming().requesterUid == existing().requesterUid &&
                          incoming().createdAt == existing().createdAt &&
-                         isValidTimestamp(incoming().updatedAt) && (
-                           existing().teacherUid == request.auth.uid ||
-                           existing().studentUid == request.auth.uid
-                         );
+                         incoming().teacherUid == existing().teacherUid &&
+                         incoming().studentUid == existing().studentUid &&
+                         (isRescheduleAnswer() || isRescheduleMemberSync());
         allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(requestId) &&
                          (existing().teacherUid == request.auth.uid || existing().requesterUid == request.auth.uid);
       }
