@@ -17,3 +17,5 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+# Android Studio project settings (recreated when the project is opened)
+/.idea/
