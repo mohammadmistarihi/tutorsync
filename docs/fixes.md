@@ -341,13 +341,13 @@ Shown by running it: the same two ratings of one topic, an older "Unclear" and a
 
 **Fix:** for each topic, use the rating with the newest `createdAt`. Make the same change in both files (the calculations exist twice), and add a test to `TutorAnalyticsTest.kt` and `web/analytics.test.js` that gives the same answer whichever order the ratings come in.
 
-### 25. The web portal cannot ask to move a session
+### 25. The web portal cannot ask to move a session or counter-propose
 
 **Files:** `web/app.js` (Reschedule tab); compare `createRescheduleRequest` in `TutorRepository.kt` and the request dialog in `FeedbackAndScheduleScreen.kt`
 
-On Android, the teacher and the student can ask to move a session. On the web nobody can: the web can only answer requests. The specification says either party may start a request (5.6) and that no teacher feature may exist only in the app (section 3).
+On Android, the teacher and the student can ask to move a session. On the web nobody can: the web can only approve or decline a request, and cannot counter-propose another time either (Android can). The specification says either party may start a request (5.6) and that no teacher feature may exist only in the app (section 3).
 
-**Fix:** add an "ask to move a session" form to the web that writes the request exactly as `createRescheduleRequest` does. The database rules already allow it.
+**Fix:** add an "ask to move a session" form to the web that writes the request exactly as `createRescheduleRequest` does, and a counter-proposal (date, time, note) next to Approve and Decline, written as `respondToRescheduleRequest` does. The database rules already allow both.
 
 ### 26. On the web, a session's start time cannot be corrected
 

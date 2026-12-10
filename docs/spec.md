@@ -491,7 +491,7 @@ Install Claude Code. Place this specification in the project folder as `CLAUDE.m
 - **Notifications:** there are none. The student sees a new plan, a changed plan or a reschedule answer only by opening the app *(fix 13)*.
 - **Offline saving:** not built *(fix 14)*.
 - **"Last updated":** adding or deleting a session does not change the plan's "last updated" time *(fix 15)*.
-- **Web and app parity (section 3):** the web cannot ask to move a session *(item 25)* or correct when a session started *(item 26)*.
+- **Web and app parity (section 3):** the web cannot ask to move a session or counter-propose another time *(item 25)* or correct when a session started *(item 26)*.
 - **Escalation evidence:** it includes incidents older than the ageing window and leaves out the date the student was spoken to *(item 27)*.
 - **Server-side logic (section 11):** there is no server code. Each app does its own calculations, so they exist twice *(fix 19)*, and the database rules are the only protection on the server. Deleting a workspace *(fix 10)*, notifications *(fix 13)*, the monthly feedback totals *(fix 21)* and giving a new member access to older records *(item 31)* would all be simpler and safer as server functions.
 - **Publishing the web portal (Phase 0):** the portal runs only on the teacher's own computer. The project is set up for Firebase Hosting, and the Android app has a button that opens the hosted portal, but nothing has been published there yet *(item 32)*.
