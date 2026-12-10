@@ -2,9 +2,10 @@
   "name": "tutorsync",
   "version": "1.0.0",
   "private": true,
-  "description": "Tools for testing (and later deploying) the TutorSync Firestore security rules.",
+  "description": "Tools for testing the TutorSync database rules and web calculations, and for deploying the rules.",
   "scripts": {
-    "test:rules": "firebase emulators:exec --only firestore --project demo-no-project \"node --test firestore.test.js\""
+    "test:rules": "firebase emulators:exec --only firestore --project demo-no-project \"node --test firestore.test.js\"",
+    "test:analytics": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test web/analytics.test.js"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",
