@@ -719,11 +719,17 @@ service cloud.firestore {
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTeachingFeedback(incoming()) &&
                          incoming().studentUid == request.auth.uid &&
-                         isParentStudent(assignmentId);
+                         isParentStudent(assignmentId) &&
+                         // Fix 7: who may read it comes from the workspace record, not the app.
+                         incoming().teacherUid == parentAssignment(assignmentId).teacherUid &&
+                         incoming().supervisorUid == parentAssignment(assignmentId).supervisorUid;
         allow update: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) &&
                          existing().teacherUid == request.auth.uid &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['supervisorUid', 'memberUids']) &&
-                         isValidTeachingFeedback(incoming());
+                         isValidTeachingFeedback(incoming()) &&
+                         // Fix 7: the teacher may only add the workspace's real supervisor,
+                         // never point this field at anyone else (e.g. himself).
+                         incoming().supervisorUid == parentAssignment(assignmentId).supervisorUid;
         allow delete: if isSignedIn() && isValidId(assignmentId) && isValidId(feedbackId) && existing().studentUid == request.auth.uid;
       }
 

@@ -681,3 +681,83 @@ test("Academic workflow: courses, topics, assessments, plans, sessions, reschedu
     })
   );
 });
+
+// --- Fix 7: confidential teaching feedback must name the workspace's real supervisor ---
+
+function feedbackPayload(overrides = {}) {
+  return {
+    sessionRecordId: "rec_1",
+    monthKey: "2026-11",
+    paceRating: 4,
+    clarityRating: 5,
+    methodRating: 5,
+    deliveryRating: 4,
+    comment: "Very clear explanations",
+    teacherUid: TEACHER_UID,
+    studentUid: STUDENT_UID,
+    supervisorUid: SUPERVISOR_UID,
+    memberUids: [STUDENT_UID, SUPERVISOR_UID],
+    createdAt: new Date(Date.now() - 5000),
+    ...overrides,
+  };
+}
+
+// A workspace whose supervisor has joined, with one feedback record written
+// before they joined (so it names no supervisor yet).
+async function seedFeedbackBeforeSupervisorJoined() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const ref = db.collection("tutoring_assignments").doc(ASSIGNMENT_ID);
+    await ref.set(baseAssignmentPayload(new Date(Date.now() - 5000)));
+    await ref
+      .collection("teaching_feedback")
+      .doc("fb_old")
+      .set(feedbackPayload({ supervisorUid: "", memberUids: [STUDENT_UID] }));
+  });
+}
+
+function feedbackRef(db, id) {
+  return db
+    .collection("tutoring_assignments")
+    .doc(ASSIGNMENT_ID)
+    .collection("teaching_feedback")
+    .doc(id);
+}
+
+test("Feedback: teacher cannot point the supervisor field at himself", async () => {
+  await seedFeedbackBeforeSupervisorJoined();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertFails(
+    feedbackRef(teacherDb, "fb_old").update({
+      supervisorUid: TEACHER_UID,
+      memberUids: [STUDENT_UID, TEACHER_UID],
+    })
+  );
+});
+
+test("Feedback: teacher can add the workspace's real supervisor to older feedback", async () => {
+  await seedFeedbackBeforeSupervisorJoined();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID).firestore();
+  await assertSucceeds(
+    feedbackRef(teacherDb, "fb_old").update({
+      supervisorUid: SUPERVISOR_UID,
+      memberUids: [STUDENT_UID, SUPERVISOR_UID],
+    })
+  );
+});
+
+test("Feedback: student cannot file feedback naming the teacher as supervisor", async () => {
+  await seedFeedbackBeforeSupervisorJoined();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertFails(
+    feedbackRef(studentDb, "fb_new").set(
+      feedbackPayload({ supervisorUid: TEACHER_UID, memberUids: [STUDENT_UID, TEACHER_UID] })
+    )
+  );
+});
+
+test("Feedback: student files feedback the way the app does (real supervisor)", async () => {
+  await seedFeedbackBeforeSupervisorJoined();
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID).firestore();
+  await assertSucceeds(feedbackRef(studentDb, "fb_new").set(feedbackPayload()));
+});
