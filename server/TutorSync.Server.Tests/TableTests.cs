@@ -254,26 +254,40 @@ public class TableTests(TestDatabase database)
 
     // ---------- Times ----------
 
-    [DatabaseFact(DisplayName = "The server sets the time a record was made, and nobody can choose or change it")]
+    [DatabaseFact(DisplayName = "The server sets the time a record was made: a backdated one is ignored")]
     public async Task TheServerSetsTheCreationTime()
     {
         var e = new ExampleWorkspace();
         await Save(e.Workspace);
 
-        await using (var db = database.Open(Saved))
-        {
-            db.Add(e.Course);
-            db.Entry(e.Course).Property(c => c.CreatedAt).CurrentValue = Saved.AddMonths(-1); // Backdated.
-            await db.SaveChangesAsync();
-        }
-        await using (var db = database.Open(Saved.AddDays(1)))
-        {
-            var course = await db.Courses.SingleAsync(c => c.Id == e.Course.Id);
-            Assert.Equal(Saved, course.CreatedAt);
-            db.Entry(course).Property(c => c.CreatedAt).CurrentValue = Saved.AddMonths(-1);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => db.SaveChangesAsync());
-        }
+        await using var db = database.Open(Saved);
+        db.Add(e.Course);
+        db.Entry(e.Course).Property(c => c.CreatedAt).CurrentValue = Saved.AddMonths(-1);
+        await db.SaveChangesAsync();
         Assert.Equal([Saved], await database.Ask<DateTimeOffset>("SELECT created_at FROM courses WHERE id = $1", e.Course.Id));
+    }
+
+    [DatabaseFact(DisplayName = "Who made a record, when, and in which workspace can never change")]
+    public async Task TheOriginNeverChanges()
+    {
+        var example = await new ExampleWorkspace().SaveIn(database);
+        var changes = new Dictionary<string, object>
+        {
+            ["CreatedByUid"] = "someone-else", ["CreatedAt"] = Saved.AddMonths(-1), ["WorkspaceId"] = Guid.CreateVersion7()
+        };
+        foreach (var record in example.Records.OfType<WorkspaceRecord>())
+        {
+            foreach (var (field, value) in changes)
+            {
+                await using var db = database.Open();
+                var saved = db.Entry((await db.FindAsync(record.GetType(), record.Id))!);
+                await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                {
+                    saved.Property(field).CurrentValue = value;
+                    await db.SaveChangesAsync();
+                });
+            }
+        }
     }
 
     [DatabaseFact(DisplayName = "The last-updated time follows every change, also to a list such as the topics of an assessment")]

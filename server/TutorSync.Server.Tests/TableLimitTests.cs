@@ -75,7 +75,7 @@ public class TableLimitTests(TestDatabase database)
         ["comprehension_entries"] =
         [
             Text("topic_title", 1, 160),
-            new("understanding", ["understood", "partial", "unclear"], ["unrated", "Partial", ""]),
+            OneOf("understanding", "understood", "partial", "unclear"), // Not "unrated".
             OneOf("flagged_issue", "none", "needs_examples", "needs_review", "prereq_gap", "pacing_fast")
         ],
         ["teaching_feedback"] =
@@ -175,7 +175,11 @@ public class TableLimitTests(TestDatabase database)
     // ---------- Helpers ----------
 
     /// <summary>Values a column must accept, at the very edge of its limit, and values it must refuse, just past it.</summary>
-    private sealed record Limit(string Column, object[] Accepted, object[] Refused);
+    private sealed record Limit(string Column, object[] Accepted, object[] Refused)
+    {
+        /// <summary>For a choice: all the words it may be.</summary>
+        public string[]? Words { get; init; }
+    }
 
     // Arabic letters take two bytes each, so this also checks that the limits count letters, not bytes.
     private static string Letters(int count) => new('س', count);
@@ -189,7 +193,8 @@ public class TableLimitTests(TestDatabase database)
     private static Limit Number(string column, double lowest, double highest) =>
         new(column, [lowest, 33.3, highest], [lowest - 0.1, highest + 0.1, double.NaN]);
 
-    private static Limit OneOf(string column, params string[] words) => new(column, [.. words], ["something_else", words[0].ToUpperInvariant(), ""]);
+    private static Limit OneOf(string column, params string[] words) =>
+        new(column, [.. words], ["something_else", words[0].ToUpperInvariant(), ""]) { Words = words };
 
     private static Limit Lines(string column, int most) =>
         new(column, [Array.Empty<string>(), new string[most].Select(_ => "line").ToArray()], [new string[most + 1].Select(_ => "line").ToArray()]);
@@ -216,6 +221,13 @@ public class TableLimitTests(TestDatabase database)
                 var rightReason = refusal?.SqlState == PostgresErrorCodes.StringDataRightTruncation
                     || refusal?.ConstraintName == $"ck_{table}_{limit.Column}";
                 if (!rightReason) problems.Add($"{limit.Column} should refuse {Short(value)}, but: {refusal?.MessageText ?? "it was accepted"}");
+            }
+            if (limit.Words is not null)
+            {
+                var allowed = await database.Ask<string>(
+                    "SELECT (regexp_matches(pg_get_constraintdef(oid), '''(\\w*)''', 'g'))[1] FROM pg_constraint WHERE conname = $1",
+                    $"ck_{table}_{limit.Column}");
+                if (!allowed.ToHashSet().SetEquals(limit.Words)) problems.Add($"{limit.Column} allows other words than today: {string.Join(", ", allowed)}");
             }
         }
         Assert.True(problems.Count == 0, string.Join("\n", problems));

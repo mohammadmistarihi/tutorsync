@@ -51,7 +51,7 @@ public class TutorSyncDatabase(DbContextOptions<TutorSyncDatabase> options, Time
 
         model.Entity<Workspace>().ToTable(table => table.HasCheckConstraint(
             "ck_workspaces_supervisor_is_someone_else",
-            "supervisor_uid <> teacher_uid AND (student_uid IS NULL OR supervisor_uid <> student_uid)"));
+            "supervisor_uid <> teacher_uid AND supervisor_uid <> student_uid"));
 
         // To find someone's workspaces quickly.
         model.Entity<Workspace>().HasIndex(w => w.TeacherUid);
