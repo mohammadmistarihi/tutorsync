@@ -21,3 +21,6 @@ debug.keystore
 /.idea/
 # Node.js packages (re-downloaded with "npm.cmd install")
 node_modules/
+# .NET build output (recreated by "dotnet build")
+/server/**/bin/
+/server/**/obj/

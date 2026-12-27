@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="TutorSync.Core/TutorSync.Core.csproj" />
+  <Project Path="TutorSync.Core.Tests/TutorSync.Core.Tests.csproj" />
+</Solution>

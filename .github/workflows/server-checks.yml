@@ -1,0 +1,56 @@
+# Runs the server's checks on GitHub's computers after every upload that touches the server
+# or the portal's calculations. To see the results, open the "Actions" tab on GitHub:
+# a green tick means everything passed.
+#
+# They run here because Windows' Smart App Control can block newly built programs on a
+# personal computer, and so that everyone working on the project sees the same result.
+
+name: Server checks
+
+on:
+  push:
+    paths:
+      - "server/**"
+      - "web/analytics.js"
+      - ".github/workflows/server-checks.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - "web/analytics.js"
+      - ".github/workflows/server-checks.yml"
+
+# These jobs only read the code. They cannot change the project.
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks for the calculations
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Run every check
+        shell: bash
+        run: |
+          dotnet test server/TutorSync.slnx | tee checks.txt
+          result=$(grep "Passed!" checks.txt)
+          echo "::notice title=Checks::$result"
+
+  compare:
+    name: Same answers as the current portal
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - name: Compare every answer
+        run: node server/compare-with-portal/compare.mjs
