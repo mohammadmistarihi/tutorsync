@@ -34,7 +34,7 @@ The current version (`web/`, `app/` and Firebase) stays in use and unchanged unt
 | Step | What | Finished when | Status |
 |---|---|---|---|
 | 1 | The calculations in C# (`server/TutorSync.Core`) | The 17 shared checks pass, and thousands of made-up cases give the same answers as the current portal | ✅ Done, 27 December 2026. 21 checks pass (the 17 shared ones and 4 for the server), and 20,000 made-up cases give the same answers |
-| 2 | The database and the privacy rules | Everything the 75 tests in `firestore.test.js` require has a passing check on the server, and so do the supervisor features below | In progress: part 1 of 6 is done, see below |
+| 2 | The database and the privacy rules | Everything the 75 tests in `firestore.test.js` require has a passing check on the server, and so do the supervisor features below | In progress: parts 1 and 2 of 6 are done, see below |
 | 3 | The Angular website: Google sign-in, creating and joining a workspace | Both work, including "You do not have access" for an account with no seat | |
 | 4 | The 13 existing tabs, one at a time: 7 teacher, 4 supervisor, 2 student | The owner has tried each one against `docs/features.md` | |
 | 4b | Screens for the new supervisor features | The owner has tried them | |
@@ -48,7 +48,7 @@ Each of the 75 tests in `firestore.test.js` belongs to one part. A part is finis
 | Part | What it builds | Today's tests | Status |
 |---|---|---|---|
 | 1 | The tables that hold the data, and their limits | none (new checks) | ✅ Done, 27 December 2026. 37 checks pass |
-| 2 | Google sign-in, workspaces and invite codes | 21 | |
+| 2 | Google sign-in, workspaces and invite codes | 21 | ✅ Done, 27 December 2026. 36 checks pass |
 | 3 | Who can see each kind of record. Also covers item 29, and replaces "member sync" | 2 | |
 | 4 | Who can change courses, grades, plans, sessions and notes | 19 | |
 | 5 | Reschedule requests and teaching feedback | 33 | |
@@ -95,13 +95,67 @@ It does **not** decide who may see or change a record. That is the server's job,
 
 **What the server must still check,** because a table cannot:
 
-- Part 2: the time zone is a real one.
+- Part 2: the time zone is a real one. ✅ Done
 - Part 4: at most 10 courses and 30 topics in a session, 50 topics in an assessment, and 20 incidents in a check-in.
 - Part 4: no two courses in the same semester share a code or a title.
 - Part 4: a planned session can be deleted only if it has not started and has no open reschedule request.
 - Part 4: before deleting a topic, a plan or a planned session, take it off the material links and answered requests that name it. They stay (fix 15).
 
 **Changing the tables later.** During step 2, every run of the checks builds the tables from nothing, so they can still change freely. Before the first database that must keep its data (step 3), switch to Entity Framework Core's migrations. A migration is a small file that changes the tables without losing what is in them.
+
+---
+
+## Sign-in, workspaces and invite codes
+
+Built in part 2, in `server/TutorSync.Server/`.
+
+| File | What is in it |
+|---|---|
+| `Program.cs` | Starts the server and connects its parts |
+| `SignIn.cs` | Checks Google's proof that someone has signed in, and reads their user ID and name from it |
+| `Seats.cs` | Looks up which seat a person holds in a workspace, and stops a request that is not meant for that seat |
+| `WorkspaceRequests.cs` | The requests below: what an app sends with them, and what comes back |
+| `appsettings.json` | The settings that are not secret. A database password never goes in here |
+
+**What an app can ask the server.** `{id}` stands for the ID of a workspace.
+
+| Request | What it does | Who may send it |
+|---|---|---|
+| `GET /api/workspaces` | Shows your own workspaces, the last changed first | Anyone who has signed in |
+| `POST /api/workspaces` | Creates a workspace. You become its teacher | Anyone who has signed in |
+| `POST /api/workspaces/join` | Takes the seat that a code is for | Anyone who has signed in |
+| `GET /api/workspaces/{id}` | Shows one workspace | All three seats |
+| `PATCH /api/workspaces/{id}` | Changes the settings, the semester report, or both | Teacher |
+| `PUT /api/workspaces/{id}/student-preview` | Takes the empty student's seat to try out the student's side, or leaves it again | Teacher |
+| `POST /api/workspaces/{id}/codes` | Makes a new code for an empty seat. The old code stops working | Teacher |
+
+There is no request that deletes a workspace (fix 10).
+
+**What the server makes sure of:**
+
+- Nobody gets an answer without signing in. This includes requests that are added later.
+- It looks up the person's seat in the database every time. What an app says about its own role does not count.
+- What a seat must not see is not sent at all. Codes and settings go only to the teacher, and the semester report only to the teacher and the supervisor.
+- To someone without a seat, a workspace looks as if it does not exist.
+- One person holds one seat. There are two exceptions: solo mode, and a teacher who tries out the student's side while no student has joined.
+- When two people change the same workspace at the same moment, the second is asked to try again. Nothing is overwritten.
+- It does not store or send the email address that comes with the sign-in.
+
+**Adding a request in a later part.** Inside a workspace, write `For(...)` behind it to say which seats may send it, and add it to the list in `WorkspaceTests.cs`. Without `For(...)` the request is refused for everyone, and without the list a check fails.
+
+**What is different from today:**
+
+| Today | On the new server |
+|---|---|
+| Someone without a name at Google: the phone app uses their email address as their name | "Tutor" or "Participant", as on the web |
+| A workspace starts on the date of the teacher's device | On today's date in the teacher's time zone, which the app sends along. Riyadh if it does not |
+| The apps make the invite codes | The server makes them |
+
+**Still to do:**
+
+- Step 3: sign in with a real Google account. The checks use made-up people, and a key made for the checks in place of Google's.
+- Part 5: show a student only the teaching feedback they wrote themselves (`created_by_uid`). The seat alone is not enough, because it can change hands.
+- Step 6: limit how many requests one person can send.
 
 ---
 
@@ -183,7 +237,7 @@ dotnet test server/TutorSync.slnx
 node server/compare-with-portal/compare.mjs
 ```
 
-The checks for the tables also need PostgreSQL 18, and are skipped without it. GitHub starts an empty one for every run. To run them by hand, say where yours is before `dotnet test`, for example in PowerShell:
+The checks for the server also need PostgreSQL 18, and are skipped without it. GitHub starts an empty one for every run. To run them by hand, say where yours is before `dotnet test`, for example in PowerShell:
 
 ```
 $env:TUTORSYNC_TEST_DATABASE = "Host=localhost;Username=postgres;Password=..."

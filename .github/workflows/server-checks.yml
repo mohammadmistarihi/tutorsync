@@ -90,32 +90,6 @@ jobs:
           # No checks at all must never look like a success.
           test "$passed" -gt 0
 
-  # TEMPORARY, only on this side branch.
-  mistakes:
-    name: Deliberate mistakes ${{ matrix.part }}
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: --health-cmd "pg_isready -h localhost" --health-interval 2s --health-timeout 5s --health-retries 30
-    env:
-      TUTORSYNC_TEST_DATABASE: Host=localhost;Username=postgres
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-      - run: node server/mistakes.mjs ${{ matrix.part }} 3
-
   compare:
     name: Same answers as the current portal
     runs-on: ubuntu-latest
