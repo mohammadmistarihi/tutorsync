@@ -90,6 +90,61 @@ jobs:
           # No checks at all must never look like a success.
           test "$passed" -gt 0
 
+  # TEMPORARY, only on this side branch.
+  mistakes:
+    name: Deliberate mistakes ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -h localhost" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      TUTORSYNC_TEST_DATABASE: Host=localhost;Username=postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - run: node server/mistakes.mjs ${{ matrix.part }} 12
+
+  # TEMPORARY: starts the real program, and lets it fetch Google's real public keys (for a made-up project).
+  real:
+    name: The real program with Google's real keys
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - shell: bash
+        run: |
+          dotnet build server/TutorSync.Server -v quiet --nologo
+          Firebase__ProjectId=example-project dotnet run --no-build --no-launch-profile --project server/TutorSync.Server --urls http://localhost:5080 > server.txt 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:5080/ && break; sleep 1; done
+          b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+          kid=$(curl -s https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com | grep -oE '"kid": *"[^"]*"' | head -1 | cut -d'"' -f4)
+          now=$(date +%s)
+          proof() { # $1: the name of the key
+            head=$(printf '{"alg":"RS256","kid":"%s","typ":"JWT"}' "$1" | b64)
+            body=$(printf '{"iss":"https://securetoken.google.com/example-project","aud":"example-project","sub":"someone","iat":%d,"exp":%d}' "$now" "$((now + 3600))" | b64)
+            printf '%s.%s.%s' "$head" "$body" "$(openssl rand 256 | b64)"
+          }
+          ask() { curl -s -D - -o /dev/null "$@" http://localhost:5080/api/workspaces | tr -d '\r' | grep -iE '^(HTTP|WWW-Auth)' | tr '\n' ' '; }
+          a=$(ask); b=$(ask -H "Authorization: Bearer $(proof made-up-key)"); c=$(ask -H "Authorization: Bearer $(proof "$kid")")
+          echo "::notice title=The real program::No proof: $a%0AForged, with a made-up key name: $b%0AForged, with the name of one of Google's real keys (found: ${#kid} letters): $c%0AProblems in its log: $(grep -ciE 'unhandled|IDX20803|IDX20804' server.txt)"
+          cat server.txt
+          case "$a$b$c" in *" 500"*|"") exit 1;; esac
+
   compare:
     name: Same answers as the current portal
     runs-on: ubuntu-latest
