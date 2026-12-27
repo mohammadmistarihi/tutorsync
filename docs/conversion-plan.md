@@ -34,12 +34,74 @@ The current version (`web/`, `app/` and Firebase) stays in use and unchanged unt
 | Step | What | Finished when | Status |
 |---|---|---|---|
 | 1 | The calculations in C# (`server/TutorSync.Core`) | The 17 shared checks pass, and thousands of made-up cases give the same answers as the current portal | ✅ Done, 27 December 2026. 21 checks pass (the 17 shared ones and 4 for the server), and 20,000 made-up cases give the same answers |
-| 2 | The database and the privacy rules | Everything the 75 tests in `firestore.test.js` require has a passing check on the server, and so do the supervisor features below | Next |
+| 2 | The database and the privacy rules | Everything the 75 tests in `firestore.test.js` require has a passing check on the server, and so do the supervisor features below | In progress: part 1 of 6 is done, see below |
 | 3 | The Angular website: Google sign-in, creating and joining a workspace | Both work, including "You do not have access" for an account with no seat | |
 | 4 | The 13 existing tabs, one at a time: 7 teacher, 4 supervisor, 2 student | The owner has tried each one against `docs/features.md` | |
 | 4b | Screens for the new supervisor features | The owner has tried them | |
 | 5 | The phone app uses the new server | The phone checks at the end of `docs/fixes.md` pass | |
 | 6 | Everything online, a full check against `docs/features.md`, and the old version retired | The owner agrees | |
+
+### Step 2 in six parts
+
+Each of the 75 tests in `firestore.test.js` belongs to one part. A part is finished when what its tests require has a passing check on the server.
+
+| Part | What it builds | Today's tests | Status |
+|---|---|---|---|
+| 1 | The tables that hold the data, and their limits | none (new checks) | ✅ Done, 27 December 2026. 37 checks pass |
+| 2 | Google sign-in, workspaces and invite codes | 21 | |
+| 3 | Who can see each kind of record. Also covers item 29, and replaces "member sync" | 2 | |
+| 4 | Who can change courses, grades, plans, sessions and notes | 19 | |
+| 5 | Reschedule requests and teaching feedback | 33 | |
+| 6 | The supervisor features below | none (new checks) | |
+
+---
+
+## The tables
+
+Built in part 1, in `server/TutorSync.Server/Database/`. There are 17 tables, one for each kind of record in `docs/data-model.md` that is still kept, with the same field names and the same limits. Six small tables hold the lists inside records, such as the topics of an assessment.
+
+| File | What is in it |
+|---|---|
+| `Workspaces.cs` | Workspaces and invite codes |
+| `Courses.cs` | Courses, topics, assessments, material links |
+| `Sessions.cs` | Weekly plans, planned sessions, session records, study logs, reschedule requests |
+| `Behaviour.cs` | Behaviour notes, incidents, check-ins, escalations |
+| `Feedback.cs` | The student's topic ratings and teaching feedback |
+| `TableLimits.cs` | Turns the limits written next to each field into limits in the database |
+| `TutorSyncDatabase.cs` | How the tables are linked, what deleting does, and the times |
+
+**What the database refuses by itself,** even if the server has a mistake:
+
+- a value outside its limit, such as a weight above 100
+- a link from one workspace into another
+- a supervisor who is also the teacher or the student of the same workspace
+- an invite code that lasts longer than 7 days, or a second code for the same seat
+- deleting anything that session history still points at
+
+It does **not** decide who may see or change a record. That is the server's job, in parts 2 to 5.
+
+**What is different from today:**
+
+| Today | In the new tables |
+|---|---|
+| `tutoring_assignments`, `assignment_invites` | Called `workspaces` and `invites` |
+| `memberUids` and the seats, copied onto every record | Not kept: the server reads the seats from the workspace |
+| `teaching_feedback_monthly` | Not kept: the server works out the averages from the ratings. The teacher still sees only the averages |
+| `requesterUid`, `userId`, and the student's ID on ratings and feedback | `created_by_uid`: who wrote it, on every record |
+| Invite codes copied onto the workspace, and the workspace's title and teacher copied onto the code | Each kept in one place |
+| `joinInviteCode`, `rescheduleRequestId` | Not kept: only the Firestore rules needed them |
+| `occurredAtMs`, `actualStartTimeMs`, `actualEndTimeMs` | `occurred_at`, `actual_start`, `actual_end`. A running session has no end yet (before: 0) |
+| No time zone | `time_zone` on the workspace, Riyadh unless it is changed |
+
+**What the server must still check,** because a table cannot:
+
+- Part 2: the time zone is a real one.
+- Part 4: at most 10 courses and 30 topics in a session, 50 topics in an assessment, and 20 incidents in a check-in.
+- Part 4: no two courses in the same semester share a code or a title.
+- Part 4: a planned session can be deleted only if it has not started and has no open reschedule request.
+- Part 4: before deleting a topic, a plan or a planned session, take it off the material links and answered requests that name it. They stay (fix 15).
+
+**Changing the tables later.** During step 2, every run of the checks builds the tables from nothing, so they can still change freely. Before the first database that must keep its data (step 3), switch to Entity Framework Core's migrations. A migration is a small file that changes the tables without losing what is in them.
 
 ---
 
@@ -106,12 +168,13 @@ Found while converting the calculations. The checks cover the first three.
 - **Time zone.** The portal used the clock of the teacher's own device. A server's clock is usually set to UTC, 3 hours behind Riyadh. The calculations therefore ask for the teacher's time zone, so **the new database must store one for each workspace**.
 - **Calendar.** On a computer set to Arabic (Saudi Arabia), .NET writes dates in the Hijri calendar. Build text with `Invariant(...)`, as `Analytics.cs` does.
 - **Order.** A database returns records in no particular order unless it is asked to sort them. Always sort (items 24 and 30 come from this).
+- **"Last updated" times.** `TutorSyncDatabase` sets them when a record is saved with `SaveChanges`. Entity Framework Core's shortcut `ExecuteUpdate` skips that, so do not change records with it.
 
 ---
 
 ## Running the checks
 
-GitHub runs them after every upload that touches the server or the portal's calculations. Open the repository on GitHub, then the **Actions** tab. A green tick means everything passed. The settings are in `.github/workflows/server-checks.yml`.
+GitHub runs them after every upload that touches the server or the portal's calculations. Open the repository on GitHub, then the **Actions** tab. A green tick means everything passed, and the page of a run lists every check in plain words. The settings are in `.github/workflows/server-checks.yml`.
 
 By hand, from the project folder, with the .NET 10 SDK and Node.js installed:
 
@@ -119,6 +182,14 @@ By hand, from the project folder, with the .NET 10 SDK and Node.js installed:
 dotnet test server/TutorSync.slnx
 node server/compare-with-portal/compare.mjs
 ```
+
+The checks for the tables also need PostgreSQL 18, and are skipped without it. GitHub starts an empty one for every run. To run them by hand, say where yours is before `dotnet test`, for example in PowerShell:
+
+```
+$env:TUTORSYNC_TEST_DATABASE = "Host=localhost;Username=postgres;Password=..."
+```
+
+They make a database of their own with a new name, and delete only that one afterwards.
 
 On Windows, Smart App Control can block newly built programs: "An Application Control policy has blocked this file". Nothing is broken; use the results on GitHub.
 
