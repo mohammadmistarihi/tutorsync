@@ -24,7 +24,9 @@ public static class SignIn
             options.MapInboundClaims = false; // Keep Google's own field names, such as "sub".
 
             // What Firebase tells every server to check. The signature and the end time are
-            // always checked. https://firebase.google.com/docs/auth/admin/verify-id-tokens
+            // always checked. The two times in the past ("iat" and "auth_time") are left to Google:
+            // a server whose clock runs a little behind would refuse someone who has just signed in.
+            // https://firebase.google.com/docs/auth/admin/verify-id-tokens
             options.TokenValidationParameters.ValidIssuer = options.Authority;
             options.TokenValidationParameters.ValidAudience = project;
             options.TokenValidationParameters.ValidAlgorithms = ["RS256"];

@@ -104,10 +104,14 @@ public class SignInTests(TestServer server)
     [DatabaseFact(DisplayName = "The server does not keep or send anyone's email address, although the proof has it")]
     public async Task NoEmailAddresses()
     {
-        var full = await server.FullWorkspace();
-        foreach (var person in new[] { full.Teacher, full.Student, full.Supervisor })
+        // Two of them have no name at Google. Their email address must not take its place.
+        TestPerson teacher = server.SignIn(null), student = server.SignIn("Sara"), supervisor = server.SignIn(null);
+        var workspace = await teacher.Create();
+        await student.Join(workspace.Code("student"));
+        await supervisor.Join(workspace.Code("supervisor"));
+        foreach (var person in new[] { teacher, student, supervisor })
         {
-            Assert.DoesNotContain("@", (await person.Send("GET", full.Address)).Text);
+            Assert.DoesNotContain("@", (await person.Ask("GET", workspace.Address())).ToJsonString());
         }
         Assert.Empty(await server.Database.Ask<string>("SELECT w::text FROM workspaces w WHERE w::text LIKE '%@%'"));
         Assert.Empty(await server.Database.Ask<string>("SELECT i::text FROM invites i WHERE i::text LIKE '%@%'"));
