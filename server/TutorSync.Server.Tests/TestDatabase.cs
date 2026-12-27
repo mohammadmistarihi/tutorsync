@@ -26,7 +26,7 @@ public sealed class TestDatabase : IAsyncLifetime
     internal static readonly string? Server = Environment.GetEnvironmentVariable("TUTORSYNC_TEST_DATABASE");
 
     // A new name every time, so the checks can never touch a database that already exists.
-    private readonly string address = $"{Server};Database=tutorsync_checks_{Guid.NewGuid():N}";
+    public string Address { get; } = $"{Server};Database=tutorsync_checks_{Guid.NewGuid():N}";
 
     public async Task InitializeAsync()
     {
@@ -44,7 +44,7 @@ public sealed class TestDatabase : IAsyncLifetime
 
     /// <summary>Opens the database the way the server does. With a time, the server's clock stands still at that moment.</summary>
     public TutorSyncDatabase Open(DateTimeOffset? now = null) => new(
-        new DbContextOptionsBuilder<TutorSyncDatabase>().UseNpgsql(address).Options,
+        new DbContextOptionsBuilder<TutorSyncDatabase>().UseNpgsql(Address).Options,
         now is null ? TimeProvider.System : new StoppedClock(now.Value));
 
     private sealed class StoppedClock(DateTimeOffset now) : TimeProvider
@@ -58,7 +58,7 @@ public sealed class TestDatabase : IAsyncLifetime
     /// </summary>
     public async Task<PostgresException?> Attempt(string sql, params object[] values)
     {
-        await using var connection = new NpgsqlConnection(address);
+        await using var connection = new NpgsqlConnection(Address);
         await connection.OpenAsync();
         await using var undone = await connection.BeginTransactionAsync();
         await using var command = new NpgsqlCommand(sql, connection, undone);
@@ -80,7 +80,7 @@ public sealed class TestDatabase : IAsyncLifetime
     /// </summary>
     public async Task<string[]> WhatStopsDeleting(string table, Guid id)
     {
-        await using var connection = new NpgsqlConnection(address);
+        await using var connection = new NpgsqlConnection(Address);
         await connection.OpenAsync();
         await using var undone = await connection.BeginTransactionAsync();
         var inTheWay = new SortedSet<string>();
@@ -107,7 +107,7 @@ public sealed class TestDatabase : IAsyncLifetime
     /// <summary>The first column of every row that a question to the database returns.</summary>
     public async Task<List<T>> Ask<T>(string sql, params object[] values)
     {
-        await using var connection = new NpgsqlConnection(address);
+        await using var connection = new NpgsqlConnection(Address);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(sql, connection);
         foreach (var value in values) command.Parameters.Add(new NpgsqlParameter { Value = value });
@@ -115,6 +115,17 @@ public sealed class TestDatabase : IAsyncLifetime
         var answers = new List<T>();
         while (await rows.ReadAsync()) answers.Add(rows.GetFieldValue<T>(0));
         return answers;
+    }
+
+    /// <summary>Waits until this many changes are held up by another change that is not finished yet.</summary>
+    public async Task UntilWaiting(int changes)
+    {
+        const string waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        for (var tries = 0; (await Ask<long>(waiting)).Single() < changes; tries++)
+        {
+            Assert.True(tries < 500, "The changes did not meet.");
+            await Task.Delay(20);
+        }
     }
 }
 

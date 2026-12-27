@@ -112,6 +112,13 @@ public class Workspace
 
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
+
+    /// <summary>
+    /// PostgreSQL changes this by itself with every save. If two people change the same workspace
+    /// at the same moment, the second save is refused, so it cannot undo the first.
+    /// </summary>
+    [Timestamp]
+    public uint Version { get; private set; }
 }
 
 // ---------- Invite codes ----------

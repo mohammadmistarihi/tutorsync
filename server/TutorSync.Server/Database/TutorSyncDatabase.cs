@@ -122,6 +122,7 @@ public class TutorSyncDatabase(DbContextOptions<TutorSyncDatabase> options, Time
             table.SetTableName(Words.ToDatabase(table.GetTableName()!));
             foreach (var field in table.GetProperties())
             {
+                if (field.IsConcurrencyToken) continue; // PostgreSQL keeps this one itself.
                 field.SetColumnName(Words.ToDatabase(field.Name));
                 field.ValueGenerated = ValueGenerated.Never; // The server fills in every field itself.
 

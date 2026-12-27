@@ -1,15 +1,17 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
-  <!-- The new server. So far: the tables of its database, and their limits. -->
+  <!-- The new server. It answers the requests of the website and the phone app. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
-  <!-- Lets C# work with PostgreSQL, through Entity Framework Core (.NET's standard database tool). -->
   <ItemGroup>
+    <!-- Lets C# work with PostgreSQL, through Entity Framework Core (.NET's standard database tool). -->
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <!-- Checks the proof that people get from Google when they sign in. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

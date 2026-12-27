@@ -32,7 +32,7 @@ jobs:
         include:
           - part: the calculations
             folder: server/TutorSync.Core.Tests
-          - part: the database tables
+          - part: the server
             folder: server/TutorSync.Server.Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
